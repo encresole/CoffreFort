@@ -24,7 +24,9 @@ import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
+import controller.Authentification;
 import model.Configs;
+import model.ServeurStorage;
 
 /**
  * Tests obligatoires du sujet.
@@ -65,6 +67,8 @@ public class Test {
 		// Version 2
 		testQuota();
 		testPartage();
+		testHachage();
+		testReinitialisation();
 		testJournal(lignesJournalAvant);
 
 		System.out.println();
@@ -150,6 +154,14 @@ public class Test {
 		}
 	}
 
+	static final String QUESTION = "Ville de naissance ?";
+	static final String REPONSE = "Toulouse";
+
+	// Message d'inscription, avec une question secrète par défaut
+	static String inscription(String user, String motDePasse) {
+		return "SIGNUP;" + user + ";" + motDePasse + ";" + QUESTION + ";" + REPONSE;
+	}
+
 	static SecretKey nouvelleCle() throws Exception {
 		KeyGenerator generateur = KeyGenerator.getInstance("AES");
 		generateur.init(256);
@@ -183,13 +195,18 @@ public class Test {
 		titre("Inscription");
 		ClientDeTest client = new ClientDeTest();
 
-		verifie("création du compte alice", client.demande("SIGNUP;alice;" + MDP_ALICE).equals("SIGNUP;true"));
-		verifie("identifiant déjà pris refusé", client.demande("SIGNUP;alice;" + MDP_ALICE).startsWith("ERREUR"));
-		verifie("mot de passe trop court refusé", client.demande("SIGNUP;bob;Ab1!").startsWith("ERREUR"));
-		verifie("mot de passe sans majuscule refusé", client.demande("SIGNUP;bob;bob2024!x").startsWith("ERREUR"));
-		verifie("mot de passe sans chiffre refusé", client.demande("SIGNUP;bob;Bobbobbob!").startsWith("ERREUR"));
-		verifie("mot de passe sans caractère spécial refusé", client.demande("SIGNUP;bob;Bob2024xx").startsWith("ERREUR"));
-		verifie("création du compte bob", client.demande("SIGNUP;bob;" + MDP_BOB).equals("SIGNUP;true"));
+		verifie("création du compte alice", client.demande(inscription("alice", MDP_ALICE)).equals("SIGNUP;true"));
+		verifie("identifiant déjà pris refusé", client.demande(inscription("alice", MDP_ALICE)).startsWith("ERREUR"));
+		verifie("mot de passe trop court refusé", client.demande(inscription("bob", "Ab1!")).startsWith("ERREUR"));
+		verifie("mot de passe sans majuscule refusé", client.demande(inscription("bob", "bob2024!x")).startsWith("ERREUR"));
+		verifie("mot de passe sans chiffre refusé", client.demande(inscription("bob", "Bobbobbob!")).startsWith("ERREUR"));
+		verifie("mot de passe sans caractère spécial refusé", client.demande(inscription("bob", "Bob2024xx")).startsWith("ERREUR"));
+		verifie("création du compte bob", client.demande(inscription("bob", MDP_BOB)).equals("SIGNUP;true"));
+		verifie("inscription sans question secrète refusée",
+				client.demande("SIGNUP;zoe;" + MDP_ALICE + "; ;" + REPONSE).startsWith("ERREUR"));
+		verifie("inscription sans réponse secrète refusée",
+				client.demande("SIGNUP;zoe;" + MDP_ALICE + ";" + QUESTION + "; ").startsWith("ERREUR"));
+		verifie("inscription à l'ancien format refusée", client.demande("SIGNUP;zoe;" + MDP_ALICE).startsWith("ERREUR"));
 
 		client.fermer();
 	}
@@ -406,7 +423,7 @@ public class Test {
 		titre("Quota (" + Configs.QUOTA / (1024 * 1024) + " Mo par utilisateur)");
 		int huitMo = 8 * 1024 * 1024;
 		ClientDeTest dave = new ClientDeTest();
-		dave.demande("SIGNUP;dave;Dave2024!x");
+		dave.demande(inscription("dave", "Dave2024!x"));
 		dave.demande("LOGIN;dave;Dave2024!x");
 
 		verifie("1er fichier de 8 Mo accepté (8 Mo utilisés)", dave.demande("PUT;a.bin;" + fichierDeTaille(huitMo)).startsWith("LIST"));
@@ -437,7 +454,7 @@ public class Test {
 		ClientDeTest alice = new ClientDeTest();
 		ClientDeTest bob = new ClientDeTest();
 		ClientDeTest carol = new ClientDeTest();
-		carol.demande("SIGNUP;carol;Carol2024!");
+		carol.demande(inscription("carol", "Carol2024!"));
 		alice.demande("LOGIN;alice;" + MDP_ALICE);
 		bob.demande("LOGIN;bob;" + MDP_BOB);
 		carol.demande("LOGIN;carol;Carol2024!");
@@ -509,6 +526,54 @@ public class Test {
 		carol.fermer();
 	}
 
+	static void testHachage() throws Exception {
+		titre("Hachage des mots de passe");
+		// Test direct des classes du serveur, sans passer par le réseau
+		ServeurStorage stockage = new ServeurStorage();
+		Authentification auth = new Authentification(stockage);
+		auth.addUser("hugo", MDP_ALICE, QUESTION, REPONSE);
+		auth.addUser("ines", MDP_ALICE, QUESTION, REPONSE);
+
+		String stockeHugo = stockage.getPassword("hugo");
+		verifie("le mot de passe n'est pas stocké en clair", !stockeHugo.contains(MDP_ALICE));
+		verifie("le serveur stocke un sel et un hash (sel:hash)", stockeHugo.split(":").length == 2);
+		verifie("même mot de passe, hash différent grâce au sel", !stockeHugo.equals(stockage.getPassword("ines")));
+		verifie("la réponse secrète n'est pas stockée en clair",
+				!stockage.getReponse("hugo").toLowerCase().contains(REPONSE.toLowerCase()));
+		verifie("le bon mot de passe est reconnu", auth.ok("hugo", MDP_ALICE));
+		verifie("un mauvais mot de passe est refusé", !auth.ok("hugo", "Mauvais2024!"));
+	}
+
+	static void testReinitialisation() throws Exception {
+		titre("Réinitialisation du mot de passe");
+		ClientDeTest client = new ClientDeTest();
+		client.demande(inscription("eve", "Eve2024!old"));
+
+		verifie("utilisateur inconnu refusé", client.demande("QUESTION;inconnu").startsWith("ERREUR"));
+		verifie("le serveur renvoie la question secrète", client.demande("QUESTION;eve").equals("QUESTION;eve;" + QUESTION));
+		verifie("mauvaise réponse refusée", client.demande("RESET;eve;Paris;Eve2025!new").startsWith("ERREUR;Mauvaise réponse"));
+		verifie("bonne réponse mais nouveau mot de passe faible refusé",
+				client.demande("RESET;eve;toulouse;faible").startsWith("ERREUR;Mot de passe trop faible"));
+		verifie("bonne réponse (majuscules et espaces ignorés) : mot de passe changé",
+				client.demande("RESET;eve; TOULOUSE ;Eve2025!new").equals("RESET;true"));
+		verifie("l'ancien mot de passe ne marche plus", client.demande("LOGIN;eve;Eve2024!old").startsWith("ERREUR"));
+		verifie("le nouveau mot de passe marche", client.demande("LOGIN;eve;Eve2025!new").equals("LOGIN;true"));
+		client.envoie("LOGOUT");
+
+		// Les mauvaises réponses comptent dans la limitation des tentatives
+		client.demande(inscription("fred", "Fred2024!x"));
+		client.demande("RESET;fred;Lyon;Fred2025!new");
+		client.demande("RESET;fred;Nice;Fred2025!new");
+		verifie("3e mauvaise réponse : compte bloqué",
+				client.demande("RESET;fred;Brest;Fred2025!new").contains("Compte bloqué"));
+		verifie("compte bloqué : même la bonne réponse est refusée",
+				client.demande("RESET;fred;Toulouse;Fred2025!new").startsWith("ERREUR;Trop de tentatives"));
+		verifie("compte bloqué : la connexion est refusée aussi",
+				client.demande("LOGIN;fred;Fred2024!x").startsWith("ERREUR;Trop de tentatives"));
+
+		client.fermer();
+	}
+
 	static void testJournal(int lignesAvant) throws Exception {
 		titre("Journal");
 		Path chemin = Paths.get(Configs.FICHIER_JOURNAL);
@@ -535,5 +600,8 @@ public class Test {
 				!nouvelles.contains(MDP_ALICE) && !nouvelles.contains(MDP_BOB) && !nouvelles.contains("Carol2024!"));
 		verifie("aucun contenu de fichier dans le journal",
 				!nouvelles.contains("Compte rendu partagé") && !nouvelles.contains("Contenu secret"));
+		verifie("réinitialisations journalisées", nouvelles.contains("mot de passe réinitialisé (eve)"));
+		verifie("aucune réponse secrète ni nouveau mot de passe dans le journal",
+				!nouvelles.toLowerCase().contains(REPONSE.toLowerCase()) && !nouvelles.contains("Eve2025!new"));
 	}
 }

@@ -15,6 +15,10 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.ListSelectionModel;
 
+/**
+ * Page principale une fois connecté : liste des fichiers et boutons pour
+ * importer, télécharger, supprimer et partager.
+ */
 public class Accueil extends JPanel {
 	private static final long serialVersionUID = 1L;
 
@@ -28,6 +32,9 @@ public class Accueil extends JPanel {
 	private final JButton partager = new JButton("Partager");
 	private final JButton deconnexion = new JButton("Se déconnecter");
 
+	/**
+	 * @param viewManager la fenêtre du client
+	 */
 	public Accueil(ViewManager viewManager) {
 		this.viewManager = viewManager;
 		this.setLayout(new BorderLayout(5, 5));
@@ -57,6 +64,9 @@ public class Accueil extends JPanel {
 		deconnexion.addActionListener(e -> viewManager.client.deconnexion());
 	}
 
+	/**
+	 * Active les boutons selon la sélection (un seul fichier pour le partage).
+	 */
 	private void majBoutons() {
 		boolean selection = !liste.isSelectionEmpty();
 		telecharger.setEnabled(selection);
@@ -65,11 +75,18 @@ public class Accueil extends JPanel {
 		partager.setEnabled(liste.getSelectedIndices().length == 1);
 	}
 
+	/**
+	 * Remplace la liste affichée.
+	 * @param noms les noms des fichiers de l'utilisateur
+	 */
 	public void setFichiers(List<String> noms) {
 		modele.clear();
 		noms.forEach(modele::addElement);
 	}
 
+	/**
+	 * Ouvre un sélecteur de fichier sur le disque et envoie le fichier choisi.
+	 */
 	private void importerFichier() {
 		JFileChooser chooser = new JFileChooser();
 		if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
@@ -78,6 +95,9 @@ public class Accueil extends JPanel {
 		}
 	}
 
+	/**
+	 * Demande un dossier puis télécharge les fichiers sélectionnés.
+	 */
 	private void telechargerSelection() {
 		JFileChooser chooser = new JFileChooser();
 		chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
@@ -88,6 +108,9 @@ public class Accueil extends JPanel {
 		}
 	}
 
+	/**
+	 * Demande le nom du destinataire puis partage le fichier sélectionné.
+	 */
 	private void partagerSelection() {
 		String nom = liste.getSelectedValue();
 		String destinataire = JOptionPane.showInputDialog(this, "Partager \"" + nom + "\" avec quel utilisateur ?");
@@ -95,6 +118,9 @@ public class Accueil extends JPanel {
 		viewManager.client.partageFichier(nom, destinataire.toLowerCase().trim());
 	}
 
+	/**
+	 * Supprime les fichiers sélectionnés.
+	 */
 	private void supprimerSelection() {
 		for (String nom : liste.getSelectedValuesList()) {
 			viewManager.client.supprimeFichier(nom);

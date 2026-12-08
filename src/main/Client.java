@@ -47,6 +47,17 @@ import controller.Erreur;
 import model.Configs;
 import view.ViewManager;
 
+/**
+ * Client du coffre-fort : se connecte au serveur en TLS, affiche l'interface graphique
+ * et chiffre les fichiers avant de les envoyer.
+ * <p>
+ * Chaque utilisateur a sur son poste (dossier {@link Configs#DOSSIER_CLES}) :
+ * <ul>
+ * <li>une clé AES-256 qui chiffre ses fichiers (AES-GCM : confidentialité et intégrité) ;</li>
+ * <li>une paire de clés RSA-2048 qui sert à recevoir des fichiers partagés.</li>
+ * </ul>
+ * Le serveur ne reçoit que des fichiers chiffrés et ne connaît aucune de ces clés privées.
+ */
 public class Client implements WindowListener {
 	private static final String ALGO_CHIFFREMENT = "AES/GCM/NoPadding";
 	private static final int TAILLE_CLE_BITS = 256;
@@ -73,6 +84,9 @@ public class Client implements WindowListener {
 	private String partageDestinataire;
 	private PublicKey partageClePublique;
 
+	/**
+	 * Ouvre la connexion TLS, affiche la fenêtre puis lit les messages du serveur.
+	 */
 	public Client() {
 		try {
 			client = creeSocketTLS("localhost", Configs.PORT);
@@ -91,6 +105,16 @@ public class Client implements WindowListener {
 		}
 	}
 
+	/**
+	 * Ouvre une connexion TLS vers le serveur. Le certificat du serveur doit être dans
+	 * le truststore du client et correspondre au nom d'hôte, sinon la connexion est refusée
+	 * avant tout envoi de mot de passe.
+	 * @param hote le nom du serveur
+	 * @param port le port du serveur
+	 * @return la socket TLS, poignée de main déjà faite
+	 * @throws IOException si la connexion échoue (dont certificat refusé)
+	 * @throws GeneralSecurityException si le truststore ne peut pas être chargé
+	 */
 	static Socket creeSocketTLS(String hote, int port) throws IOException, GeneralSecurityException {
 		KeyStore trustStore = KeyStore.getInstance("PKCS12");
 		try (FileInputStream fichier = new FileInputStream(Configs.TRUSTSTORE_CLIENT)) {
@@ -112,6 +136,9 @@ public class Client implements WindowListener {
 	}
 
 	
+	/**
+	 * Lit les messages du serveur un par un jusqu'à la fin de la connexion.
+	 */
 	public void boucleDeLecture() {
 		try {
 			String message;
@@ -123,6 +150,10 @@ public class Client implements WindowListener {
 		}
 	}
 	
+	/**
+	 * Traite un message reçu du serveur (réponses aux commandes et notifications).
+	 * @param message la ligne reçue, champs séparés par ";"
+	 */
 	private void interprete(String message) {
 		String[] parties = message.split(";");
 		if (parties[0].equals("LIST")) {
@@ -140,6 +171,8 @@ public class Client implements WindowListener {
 			recoitClePublique(parties[1], parties[2]);
 		} else if (parties[0].equals("SHARED") && parties.length == 3) {
 			JOptionPane.showMessageDialog(ui, parties[1] + " vous a partagé un fichier : " + parties[2]);
+		} else if (parties[0].equals("QUESTION") && parties.length == 3) {
+			ui.showReinitialisation(parties[1], parties[2]);
 		} else if (parties[0].equals("ERREUR") && parties.length == 2) {
 			annulePartage();
 			new Erreur(parties[1]);
@@ -154,6 +187,9 @@ public class Client implements WindowListener {
 				ui.showConnexion();
 			} else if (parties[0].equals("SHARE")) {
 				JOptionPane.showMessageDialog(ui, "Fichier partagé");
+			} else if (parties[0].equals("RESET")) {
+				JOptionPane.showMessageDialog(ui, "Mot de passe modifié, vous pouvez vous connecter");
+				ui.showConnexion();
 			} else {
 				System.out.println("[Client] Message lu : " + message);
 			}
@@ -163,19 +199,62 @@ public class Client implements WindowListener {
 	}
 
 
+	/**
+	 * Envoie une demande de connexion.
+	 * @param user le nom d'utilisateur
+	 * @param password le mot de passe (protégé par TLS pendant le transport)
+	 */
 	public void demandeConnexion(String user, String password) {
 		utilisateur = user;
 		out.println(id.toString()+";LOGIN;"+user+";"+password);
 	}
 	
-	public void creationCompte(String user, String password) {
-		if (user.contains(";")) {
-			new Erreur("Le nom d'utilisateur ne doit pas contenir \";\"");
+	/**
+	 * Envoie une demande de création de compte.
+	 * @param user le nom d'utilisateur
+	 * @param password le mot de passe
+	 * @param question la question secrète
+	 * @param reponse la réponse à la question secrète
+	 */
+	public void creationCompte(String user, String password, String question, String reponse) {
+		if (user.contains(";") || password.contains(";") || question.contains(";") || reponse.contains(";")) {
+			new Erreur("Les champs ne doivent pas contenir \";\"");
 			return;
 		}
-		out.println(id.toString()+";SIGNUP;"+user+";"+password);
+		out.println(id.toString()+";SIGNUP;"+user+";"+password+";"+question+";"+reponse);
+	}
+
+	/**
+	 * Mot de passe oublié, étape 1 : demande au serveur la question secrète du compte.
+	 * @param user le nom d'utilisateur
+	 */
+	public void demandeQuestion(String user) {
+		if (user.isBlank() || user.contains(";")) {
+			new Erreur("Nom d'utilisateur invalide");
+			return;
+		}
+		out.println(id.toString()+";QUESTION;"+user);
+	}
+
+	/**
+	 * Mot de passe oublié, étape 2 : envoie la réponse et le nouveau mot de passe.
+	 * @param user le nom d'utilisateur
+	 * @param reponse la réponse à la question secrète
+	 * @param nouveauMotDePasse le nouveau mot de passe
+	 */
+	public void reinitialiseMotDePasse(String user, String reponse, String nouveauMotDePasse) {
+		if (reponse.contains(";") || nouveauMotDePasse.contains(";")) {
+			new Erreur("Les champs ne doivent pas contenir \";\"");
+			return;
+		}
+		out.println(id.toString()+";RESET;"+user+";"+reponse+";"+nouveauMotDePasse);
 	}
 	
+	/**
+	 * Après une connexion réussie : charge (ou crée) les clés de l'utilisateur,
+	 * envoie sa clé publique au serveur et affiche ses fichiers.
+	 * @param message "true" si la connexion est acceptée
+	 */
 	public void traiteConnexion(String message) {
 		if (message.equals("true")) {
 			KeyPair paireRSA;
@@ -196,8 +275,14 @@ public class Client implements WindowListener {
 		}
 	}
 
-	// Paire de clés RSA du client, gardée dans le dossier des clés comme la clé AES.
-	// La clé privée ne quitte jamais le poste du client.
+	/**
+	 * Charge la paire de clés RSA de l'utilisateur, ou la crée à sa première connexion.
+	 * La clé privée ne quitte jamais le poste du client.
+	 * @param user le nom d'utilisateur
+	 * @return la paire de clés RSA
+	 * @throws IOException si les fichiers de clé ne peuvent pas être lus ou écrits
+	 * @throws GeneralSecurityException si les clés sont invalides
+	 */
 	static KeyPair chargePaireRSA(String user) throws IOException, GeneralSecurityException {
 		String base = Base64.getUrlEncoder().withoutPadding().encodeToString(user.getBytes(StandardCharsets.UTF_8));
 		Path cheminPrivee = Paths.get(Configs.DOSSIER_CLES, base + ".rsa");
@@ -219,7 +304,13 @@ public class Client implements WindowListener {
 		return paire;
 	}
 
-	// Chiffre une clé AES avec la clé publique RSA du destinataire (résultat en Base64)
+	/**
+	 * Chiffre une clé AES avec la clé publique RSA d'un destinataire (RSA-OAEP).
+	 * @param cleFichier la clé AES du fichier partagé
+	 * @param clePublique la clé publique du destinataire
+	 * @return la clé chiffrée, en Base64
+	 * @throws GeneralSecurityException en cas d'erreur de chiffrement
+	 */
 	static String chiffreCle(SecretKey cleFichier, PublicKey clePublique) throws GeneralSecurityException {
 		Cipher cipher = Cipher.getInstance(ALGO_RSA);
 		cipher.init(Cipher.ENCRYPT_MODE, clePublique);
@@ -227,7 +318,13 @@ public class Client implements WindowListener {
 		return Base64.getEncoder().encodeToString(cleChiffree);
 	}
 
-	// Retrouve la clé AES d'un fichier partagé avec notre clé privée RSA
+	/**
+	 * Retrouve la clé AES d'un fichier partagé avec la clé privée RSA.
+	 * @param cleChiffree la clé chiffrée, en Base64
+	 * @param clePrivee notre clé privée RSA
+	 * @return la clé AES du fichier
+	 * @throws GeneralSecurityException si la clé n'a pas été chiffrée pour nous
+	 */
 	static SecretKey dechiffreCle(String cleChiffree, PrivateKey clePrivee) throws GeneralSecurityException {
 		Cipher cipher = Cipher.getInstance(ALGO_RSA);
 		cipher.init(Cipher.DECRYPT_MODE, clePrivee);
@@ -235,9 +332,15 @@ public class Client implements WindowListener {
 		return new SecretKeySpec(octets, "AES");
 	}
 
-	// Déchiffre un fichier reçu du serveur.
-	// cleChiffree vaut null pour nos propres fichiers (on utilise notre clé AES),
-	// sinon c'est un fichier partagé et on retrouve sa clé avec notre clé privée RSA.
+	/**
+	 * Déchiffre un fichier reçu du serveur.
+	 * @param nom le nom du fichier (il fait partie des données authentifiées)
+	 * @param contenu le contenu chiffré, en Base64
+	 * @param cleChiffree null pour nos propres fichiers (on utilise notre clé AES),
+	 * sinon la clé du fichier partagé chiffrée avec notre clé RSA
+	 * @return le contenu en clair
+	 * @throws GeneralSecurityException si le fichier a été modifié ou si la clé est mauvaise
+	 */
 	private byte[] dechiffreFichierRecu(String nom, String contenu, String cleChiffree) throws GeneralSecurityException {
 		SecretKey cleFichier = cle;
 		if (cleChiffree != null) {
@@ -246,7 +349,12 @@ public class Client implements WindowListener {
 		return dechiffre(Base64.getDecoder().decode(contenu), nom, cleFichier);
 	}
 
-	// Étape 1 du partage : on demande au serveur la clé publique du destinataire
+	/**
+	 * Partage, étape 1 : demande au serveur la clé publique du destinataire.
+	 * Un seul partage peut être en cours à la fois.
+	 * @param nom le fichier à partager
+	 * @param destinataire l'utilisateur qui le recevra
+	 */
 	public void partageFichier(String nom, String destinataire) {
 		if (partageNom != null) {
 			new Erreur("Un partage est déjà en cours, attendez qu'il se termine");
@@ -261,7 +369,11 @@ public class Client implements WindowListener {
 		out.println(id.toString()+";GETPUBKEY;"+destinataire);
 	}
 
-	// Étape 2 : on a la clé publique, on demande le fichier au serveur
+	/**
+	 * Partage, étape 2 : la clé publique du destinataire est reçue, on demande le fichier au serveur.
+	 * @param destinataire le destinataire du partage
+	 * @param clePubliqueBase64 sa clé publique RSA, en Base64
+	 */
 	private void recoitClePublique(String destinataire, String clePubliqueBase64) {
 		if (partageNom == null || !destinataire.equals(partageDestinataire)) return;
 		try {
@@ -276,8 +388,14 @@ public class Client implements WindowListener {
 		out.println(id.toString()+";GET;"+partageNom);
 	}
 
-	// Étape 3 : on déchiffre le fichier, on le rechiffre avec une nouvelle clé AES,
-	// on chiffre cette clé avec la clé publique du destinataire et on envoie le tout au serveur
+	/**
+	 * Partage, étape 3 : déchiffre le fichier, le rechiffre avec une nouvelle clé AES,
+	 * chiffre cette clé avec la clé publique du destinataire et envoie le tout au serveur,
+	 * qui le relaie au destinataire.
+	 * @param nom le nom du fichier
+	 * @param contenu le contenu chiffré reçu du serveur, en Base64
+	 * @param cleChiffree la clé du fichier s'il nous avait lui-même été partagé, sinon null
+	 */
 	private void terminePartage(String nom, String contenu, String cleChiffree) {
 		String destinataire = partageDestinataire;
 		PublicKey clePublique = partageClePublique;
@@ -301,12 +419,24 @@ public class Client implements WindowListener {
 		}
 	}
 
+	/**
+	 * Oublie le partage en cours (terminé, annulé ou refusé).
+	 */
 	private void annulePartage() {
 		partageNom = null;
 		partageDestinataire = null;
 		partageClePublique = null;
 	}
 
+	/**
+	 * Charge la clé AES de l'utilisateur, ou la crée à sa première connexion.
+	 * Le nom du fichier est le nom d'utilisateur encodé en Base64, pour éviter les noms
+	 * de fichier dangereux comme "../".
+	 * @param user le nom d'utilisateur
+	 * @return la clé AES-256
+	 * @throws IOException si le fichier de clé ne peut pas être lu ou écrit
+	 * @throws GeneralSecurityException si la clé stockée est invalide
+	 */
 	static SecretKey chargeCle(String user) throws IOException, GeneralSecurityException {
 		String nomFichier = Base64.getUrlEncoder().withoutPadding()
 				.encodeToString(user.getBytes(StandardCharsets.UTF_8)) + ".key";
@@ -324,6 +454,15 @@ public class Client implements WindowListener {
 		return nouvelle;
 	}
 
+	/**
+	 * Chiffre des données en AES-GCM avec un IV aléatoire. Le nom du fichier est
+	 * authentifié (AAD) : un fichier renommé sur le serveur sera refusé au déchiffrement.
+	 * @param clair les données à chiffrer
+	 * @param nom le nom du fichier
+	 * @param cle la clé AES
+	 * @return IV (12 octets) suivi des données chiffrées et du tag (16 octets)
+	 * @throws GeneralSecurityException en cas d'erreur de chiffrement
+	 */
 	static byte[] chiffre(byte[] clair, String nom, SecretKey cle) throws GeneralSecurityException {
 		byte[] iv = new byte[TAILLE_IV];
 		aleatoire.nextBytes(iv);
@@ -337,6 +476,15 @@ public class Client implements WindowListener {
 		return resultat;
 	}
 
+	/**
+	 * Déchiffre des données produites par {@link #chiffre(byte[], String, SecretKey)}.
+	 * @param donnees IV + données chiffrées + tag
+	 * @param nom le nom du fichier (doit être le même qu'au chiffrement)
+	 * @param cle la clé AES
+	 * @return les données en clair
+	 * @throws GeneralSecurityException ({@link AEADBadTagException}) si un octet a été modifié,
+	 * si le nom ne correspond pas ou si la clé est mauvaise
+	 */
 	static byte[] dechiffre(byte[] donnees, String nom, SecretKey cle) throws GeneralSecurityException {
 		if (donnees.length < TAILLE_IV + TAILLE_TAG) throw new AEADBadTagException("Données trop courtes");
 		Cipher cipher = Cipher.getInstance(ALGO_CHIFFREMENT);
@@ -345,6 +493,9 @@ public class Client implements WindowListener {
 		return cipher.doFinal(donnees, TAILLE_IV, donnees.length - TAILLE_IV);
 	}
 
+	/**
+	 * Déconnecte l'utilisateur et efface ses clés de la mémoire.
+	 */
 	public void deconnexion() {
 		out.println(id.toString()+";LOGOUT");
 		dossier = null;
@@ -355,6 +506,10 @@ public class Client implements WindowListener {
 		ui.deconnecte();
 	}
 
+	/**
+	 * Chiffre un fichier et l'envoie au serveur (commande PUT).
+	 * @param fichier le fichier choisi sur le disque
+	 */
 	public void envoieFichier(File fichier) {
 		if (fichier.length() == 0 || fichier.length() > Configs.TAILLE_MAX - TAILLE_IV - TAILLE_TAG
 				|| fichier.getName().contains(";")) {
@@ -376,15 +531,31 @@ public class Client implements WindowListener {
 		}
 	}
 	
+	/**
+	 * Demande un fichier au serveur (commande GET).
+	 * @param nom le nom du fichier
+	 * @param dossier le dossier où l'enregistrer une fois déchiffré
+	 */
 	public void demandeFichier(String nom, File dossier) {
 		this.dossier = dossier;
 		out.println(id.toString()+";GET;"+nom);
 	}
 	
+	/**
+	 * Demande la suppression d'un fichier (commande DELETE).
+	 * @param nom le nom du fichier
+	 */
 	public void supprimeFichier(String nom) {
 		out.println(id.toString()+";DELETE;"+nom);
 	}
 	
+	/**
+	 * Déchiffre un fichier reçu et l'enregistre dans le dossier choisi.
+	 * Rien n'est écrit si le déchiffrement échoue (fichier modifié ou mauvaise clé).
+	 * @param nom le nom du fichier
+	 * @param contenu le contenu chiffré, en Base64
+	 * @param cleChiffree la clé du fichier s'il est partagé, sinon null
+	 */
 	private void enregistreFichier(String nom, String contenu, String cleChiffree) {
 		if (cle == null || clePrivee == null) {
 			new Erreur("[Client] Aucune clé de chiffrement : reconnectez-vous");
@@ -453,6 +624,10 @@ public class Client implements WindowListener {
 	public void windowDeactivated(WindowEvent e) {
 	}
 	
+	/**
+	 * Lance le client.
+	 * @param args non utilisés
+	 */
 	public static void main(String[] args) {
 		try {
 			UIManager.setLookAndFeel("javax.swing.plaf.nimbus.NimbusLookAndFeel");

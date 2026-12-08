@@ -10,16 +10,31 @@ import main.Serveur;
 import model.Configs;
 import model.Connexion;
 
+/**
+ * Thread du serveur dédié à un client : le serveur en lance un par connexion,
+ * ce qui permet de gérer plusieurs clients en même temps.
+ * <p>
+ * Il lit les messages du client ligne par ligne et les transmet à {@link Serveur#interprete(String)}.
+ */
 public class GestionClient extends Thread {
 	private Socket client;
 	private Integer id;
 	private Serveur serveur;
 
+	/**
+	 * @param client la socket TLS du client
+	 * @param serveur le serveur qui traite les messages
+	 */
 	public GestionClient(Socket client, Serveur serveur) {
 		this.client = client;
 		this.serveur = serveur;
 	}
 
+	/**
+	 * Enregistre la connexion, envoie son identifiant au client puis lit ses messages
+	 * jusqu'à la déconnexion. Un message qui ne commence pas par l'identifiant de cette
+	 * connexion est ignoré (un client ne peut pas se faire passer pour un autre).
+	 */
 	@Override
 	public void run() {
 		try { 
@@ -51,10 +66,15 @@ public class GestionClient extends Thread {
 		}
 	}
 
-	// Lit une ligne caractère par caractère en limitant sa taille.
-	// Si la ligne est trop longue, on ignore la suite, on prévient le client
-	// et on renvoie une ligne vide (qui ne sera pas interprétée).
-	// Renvoie null quand le client s'est déconnecté.
+	/**
+	 * Lit une ligne caractère par caractère en limitant sa taille à {@link Configs#TAILLE_MAX_TRAME}.
+	 * Si la ligne est trop longue, la suite est ignorée, le client est prévenu et
+	 * une ligne vide (qui ne sera pas interprétée) est renvoyée.
+	 * @param in le flux d'entrée du client
+	 * @param out le flux de sortie du client, pour le prévenir en cas de trame trop longue
+	 * @return la ligne lue, ou null si le client s'est déconnecté
+	 * @throws IOException si la connexion est coupée
+	 */
 	private String lireLigne(BufferedReader in, PrintWriter out) throws IOException {
 		StringBuilder ligne = new StringBuilder();
 		boolean tropLongue = false;

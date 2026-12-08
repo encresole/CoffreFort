@@ -10,6 +10,9 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 
 
+/**
+ * Première page du client : choix entre se connecter et créer un compte.
+ */
 public class FenetrePrincipale extends JPanel {
 	private static final long serialVersionUID = 1L;
 		
@@ -20,6 +23,9 @@ public class FenetrePrincipale extends JPanel {
 	private JButton creation = new JButton("Créer un compte");
 	private ViewManager viewManager;
 	
+	/**
+	 * @param viewManager la fenêtre du client
+	 */
 	public FenetrePrincipale(ViewManager viewManager) {
 		this.setLayout(new GridLayout(2, 1));
 		this.viewManager = viewManager;
@@ -38,6 +44,9 @@ public class FenetrePrincipale extends JPanel {
 		this.setVisible(true);
 	}
 	
+	/**
+	 * Branche les deux boutons sur les pages correspondantes.
+	 */
 	private void setupButtons() {
 		connexion.addActionListener(e -> viewManager.showConnexion());
 		creation.addActionListener(e -> viewManager.showCreationCompte());

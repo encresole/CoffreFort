@@ -17,6 +17,10 @@ import javax.swing.text.DefaultCaret;
 import main.Serveur;
 import model.Configs;
 
+/**
+ * Fenêtre du serveur, avec deux zones qui défilent : la liste des utilisateurs connectés
+ * et le journal mis à jour en direct.
+ */
 public class ServeurUI extends JFrame {
 	private static final long serialVersionUID = 1L;
 
@@ -28,6 +32,9 @@ public class ServeurUI extends JFrame {
 	private HashMap<Integer, JLabel> labels = new HashMap<Integer, JLabel>();
 	private JTextArea zoneJournal = new JTextArea();
 
+	/**
+	 * @param s le serveur (fermer la fenêtre arrête le serveur)
+	 */
 	public ServeurUI(Serveur s) {
 		super("Serveur");
 		serveur = s;
@@ -62,6 +69,9 @@ public class ServeurUI extends JFrame {
 		this.setVisible(true);
 	}
 
+	/**
+	 * @param id l'identifiant de la nouvelle connexion
+	 */
 	public void ajouteClient(Integer id) {
 		JPanel panel = panelClient(id);
 		panels.put(id, panel);
@@ -69,6 +79,9 @@ public class ServeurUI extends JFrame {
 		actualise();
 	}
 
+	/**
+	 * @param id l'identifiant de la connexion fermée
+	 */
 	public void retireClient(Integer id) {
 		JPanel panel = panels.remove(id);
 		labels.remove(id);
@@ -76,7 +89,11 @@ public class ServeurUI extends JFrame {
 		actualise();
 	}
 
-	// Affiche le nom de l'utilisateur à côté du client (null = pas connecté à un compte)
+	/**
+	 * Affiche le nom du compte à côté du client.
+	 * @param id l'identifiant de la connexion
+	 * @param user le compte connecté, ou null s'il n'est pas connecté
+	 */
 	public void majClient(Integer id, String user) {
 		JLabel label = labels.get(id);
 		if (label == null) return;
@@ -88,10 +105,17 @@ public class ServeurUI extends JFrame {
 		actualise();
 	}
 
+	/**
+	 * @param ligne la ligne à ajouter en bas du journal
+	 */
 	public void ajouteLigneJournal(String ligne) {
 		zoneJournal.append(ligne + "\n");
 	}
 
+	/**
+	 * @param id l'identifiant de la connexion
+	 * @return la ligne affichée pour ce client
+	 */
 	private JPanel panelClient(Integer id) {
 		JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT));
 		panel.setBorder(BorderFactory.createEtchedBorder());
@@ -101,6 +125,9 @@ public class ServeurUI extends JFrame {
 		return panel;
 	}
 
+	/**
+	 * Met à jour le nombre de clients et redessine la liste.
+	 */
 	private void actualise() {
 		titre.setText("Clients connectés : " + panels.size());
 		liste.revalidate();

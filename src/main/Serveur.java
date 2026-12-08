@@ -23,6 +23,14 @@ import model.Connexion;
 import model.ServeurStorage;
 import view.ServeurUI;
 
+/**
+ * Serveur du coffre-fort. Il écoute en TLS, lance un {@link GestionClient} par client
+ * et traite les commandes reçues.
+ * <p>
+ * Protocole : une commande par ligne, champs séparés par ";", la ligne commence
+ * par l'identifiant de la connexion. Le serveur ne stocke que des fichiers chiffrés
+ * par les clients : il n'a aucune clé pour les lire.
+ */
 public class Serveur implements WindowListener {
 
 	ServerSocket server;
@@ -31,6 +39,9 @@ public class Serveur implements WindowListener {
 	public Authentification auth;
 	public Journal journal;
 
+	/**
+	 * Crée le stockage, le journal et la fenêtre, puis accepte les clients sans s'arrêter.
+	 */
 	public Serveur() {
 		storage = new ServeurStorage();
 		auth = new Authentification(storage);
@@ -52,6 +63,12 @@ public class Serveur implements WindowListener {
 		}
 	}
 
+	/**
+	 * Crée la socket d'écoute TLS à partir du keystore du serveur (clé privée + certificat).
+	 * @return la socket d'écoute
+	 * @throws IOException si le keystore est illisible ou le port déjà utilisé
+	 * @throws GeneralSecurityException si le keystore est invalide
+	 */
 	private ServerSocket creeServerSocketTLS() throws IOException, GeneralSecurityException {
 		KeyStore keyStore = KeyStore.getInstance("PKCS12");
 		try (FileInputStream fichier = new FileInputStream(Configs.KEYSTORE_SERVEUR)) {
@@ -65,6 +82,10 @@ public class Serveur implements WindowListener {
 		return contexte.getServerSocketFactory().createServerSocket(Configs.PORT);
 	}
 
+	/**
+	 * Envoie un message reçu vers la bonne méthode selon la commande.
+	 * @param message la ligne reçue, sous la forme "id;COMMANDE;..."
+	 */
 	public void interprete(String message) {
 		String[] parties = message.split(";", 4);
 		if (parties.length >= 2 && (parties[1].equals("PUT") || parties[1].equals("LIST")
@@ -75,10 +96,11 @@ public class Serveur implements WindowListener {
 			partage(Integer.parseInt(parties[0]), message);
 		} else if (parties.length == 2 && parties[1].equals("LOGOUT")) {
 			deconnexion(Integer.parseInt(parties[0]));
+		} else if (parties.length >= 2 && (parties[1].equals("SIGNUP") || parties[1].equals("QUESTION")
+				|| parties[1].equals("RESET"))) {
+			compte(Integer.parseInt(parties[0]), message);
 		} else if (parties.length == 4) {
-			if (parties[1].equals("SIGNUP")) {
-				creation(Integer.parseInt(parties[0]), parties[2], parties[3]);
-			} else if (parties[1].equals("LOGIN")) {
+			if (parties[1].equals("LOGIN")) {
 				connexion(Integer.parseInt(parties[0]), parties[2], parties[3]);
 			} else {
 				System.out.println("[Serveur] message lu : " + message);
@@ -88,9 +110,67 @@ public class Serveur implements WindowListener {
 		}
 	}
 
-	private void creation(Integer id, String username, String password) {
+	/**
+	 * Commandes liées au compte :
+	 * <ul>
+	 * <li>SIGNUP;user;motDePasse;question;reponse : création de compte</li>
+	 * <li>QUESTION;user : renvoie la question secrète (mot de passe oublié)</li>
+	 * <li>RESET;user;reponse;nouveauMotDePasse : nouveau mot de passe si la réponse est bonne</li>
+	 * </ul>
+	 * @param id l'identifiant de la connexion
+	 * @param message la ligne reçue
+	 */
+	private void compte(Integer id, String message) {
+		String[] parties = message.split(";", 6);
 		PrintWriter out = storage.getConnexion(id).getOut();
-		String refus = auth.addUser(username, password);
+
+		if (parties[1].equals("SIGNUP") && parties.length == 6) {
+			creation(id, parties[2], parties[3], parties[4], parties[5]);
+
+		} else if (parties[1].equals("QUESTION") && parties.length == 3) {
+			String question = auth.getQuestion(parties[2]);
+			if (question == null) {
+				out.println("ERREUR;Utilisateur inconnu");
+			} else {
+				journal.ecrire("Client " + id + " : demande de réinitialisation (" + parties[2] + ")");
+				out.println("QUESTION;" + parties[2] + ";" + question);
+			}
+
+		} else if (parties[1].equals("RESET") && parties.length == 5) {
+			String user = parties[2];
+			String refus = auth.reinitialise(user, parties[3], parties[4]);
+			if (refus == null) {
+				journal.ecrire("Client " + id + " : mot de passe réinitialisé (" + user + ")");
+				out.println("RESET;true");
+			} else {
+				journal.ecrire("Client " + id + " : réinitialisation refusée (" + user + ") : " + refus);
+				if (refus.startsWith("Mauvaise réponse")) {
+					// Même délai qu'un mauvais mot de passe, pour ralentir les essais
+					try {
+						Thread.sleep(3000);
+					} catch (InterruptedException e) {
+						Thread.currentThread().interrupt();
+					}
+				}
+				out.println("ERREUR;" + refus);
+			}
+
+		} else {
+			out.println("ERREUR;Requête invalide (les champs ne doivent pas contenir \";\")");
+		}
+	}
+
+	/**
+	 * Crée un compte et répond au client.
+	 * @param id l'identifiant de la connexion
+	 * @param username le nom d'utilisateur
+	 * @param password le mot de passe
+	 * @param question la question secrète
+	 * @param reponse la réponse à la question secrète
+	 */
+	private void creation(Integer id, String username, String password, String question, String reponse) {
+		PrintWriter out = storage.getConnexion(id).getOut();
+		String refus = auth.addUser(username, password, question, reponse);
 		if (refus == null) {
 			journal.ecrire("Client " + id + " : compte créé (" + username + ")");
 			out.println("SIGNUP;true");
@@ -100,6 +180,14 @@ public class Serveur implements WindowListener {
 		}
 	}
 
+	/**
+	 * Connecte un client à un compte. Un mauvais mot de passe est ralenti de 3 secondes
+	 * et compte dans la limitation des tentatives.
+	 * @param id l'identifiant de la connexion
+	 * @param username le nom d'utilisateur
+	 * @param password le mot de passe
+	 * @return true si la connexion est acceptée
+	 */
 	private Boolean connexion(Integer id, String username, String password) {
 		Connexion connexion = storage.getConnexion(id);
 		PrintWriter out = connexion.getOut();
@@ -133,6 +221,10 @@ public class Serveur implements WindowListener {
 		return reussi;
 	}
 
+	/**
+	 * Déconnecte le compte de cette connexion (la connexion réseau reste ouverte).
+	 * @param id l'identifiant de la connexion
+	 */
 	private void deconnexion(Integer id) {
 		Connexion connexion = storage.getConnexion(id);
 		journal.ecrire("Client " + id + " : déconnexion du compte (" + connexion.getUser() + ")");
@@ -140,6 +232,12 @@ public class Serveur implements WindowListener {
 		ui.majClient(id, null);
 	}
 
+	/**
+	 * Commandes sur les fichiers : PUT, LIST, GET et DELETE. Elles sont refusées sans session,
+	 * et chaque utilisateur n'a accès qu'à ses propres fichiers. Le PUT vérifie la taille et le quota.
+	 * @param id l'identifiant de la connexion
+	 * @param parties le message découpé
+	 */
 	private void fichier(Integer id, String[] parties) {
 		Connexion connexion = storage.getConnexion(id);
 		PrintWriter out = connexion.getOut();
@@ -196,10 +294,17 @@ public class Serveur implements WindowListener {
 		}
 	}
 
-	// Commandes du partage :
-	//   PUBKEY;cle                          le client donne sa clé publique RSA
-	//   GETPUBKEY;destinataire              le client demande la clé publique d'un autre utilisateur
-	//   SHARE;destinataire;nom;cle;contenu  le client envoie le fichier à partager, le serveur le relaie
+	/**
+	 * Commandes du partage :
+	 * <ul>
+	 * <li>PUBKEY;cle : le client donne sa clé publique RSA</li>
+	 * <li>GETPUBKEY;destinataire : renvoie la clé publique d'un autre utilisateur</li>
+	 * <li>SHARE;destinataire;nom;cle;contenu : le fichier est stocké chez le destinataire
+	 * (si son quota le permet) et le serveur le prévient s'il est connecté</li>
+	 * </ul>
+	 * @param id l'identifiant de la connexion
+	 * @param message la ligne reçue
+	 */
 	private void partage(Integer id, String message) {
 		String[] parties = message.split(";", 6);
 		Connexion connexion = storage.getConnexion(id);
@@ -274,13 +379,21 @@ public class Serveur implements WindowListener {
 		}
 	}
 
-	// Ex : "12,3 Mo utilisés sur 20 Mo"
+	/**
+	 * @param user le nom d'utilisateur
+	 * @return l'espace utilisé, par exemple "12,3 Mo utilisés sur 20 Mo"
+	 */
 	private String texteQuota(String user) {
 		double utilise = storage.tailleUtilisee(user) / (1024.0 * 1024.0);
 		long quota = Configs.QUOTA / (1024 * 1024);
 		return String.format("%.1f Mo utilisés sur %d Mo", utilise, quota);
 	}
 
+	/**
+	 * Envoie au client la liste de ses fichiers.
+	 * @param out le flux de sortie du client
+	 * @param user le nom d'utilisateur
+	 */
 	private void envoieListe(PrintWriter out, String user) {
 		String message = "LIST";
 		for (String nom : storage.getNomsFichiers(user)) {
@@ -324,6 +437,10 @@ public class Serveur implements WindowListener {
 	public void windowDeactivated(WindowEvent e) {
 	}
 
+	/**
+	 * Lance le serveur.
+	 * @param args non utilisés
+	 */
 	public static void main(String[] args) {
 		new Serveur();
 	}
