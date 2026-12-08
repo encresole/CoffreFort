@@ -45,7 +45,7 @@ public class Serveur implements WindowListener {
 				|| parties[1].equals("GET") || parties[1].equals("DELETE"))) {
 			fichier(Integer.parseInt(parties[0]), parties);
 		} else if (parties.length == 2 && parties[1].equals("LOGOUT")) {
-			storage.getConnexions().get(Integer.parseInt(parties[0])).setUser(null);
+			storage.getConnexion(Integer.parseInt(parties[0])).setUser(null);
 		} else if (parties.length == 4) {
 			if (parties[1].equals("SIGNUP")) {
 				creation(Integer.parseInt(parties[0]), parties[2], parties[3]);
@@ -60,13 +60,13 @@ public class Serveur implements WindowListener {
 	}
 	
 	private void creation(Integer id, String username, String password) {
-		PrintWriter out = storage.getConnexions().get(id).getOut();
+		PrintWriter out = storage.getConnexion(id).getOut();
 		String refus = auth.addUser(username, password);
 		out.println(refus == null ? "SIGNUP;true" : "ERREUR;" + refus);
 	}
 	
 	private Boolean connexion(Integer id, String username, String password) {
-		Connexion connexion = storage.getConnexions().get(id);
+		Connexion connexion = storage.getConnexion(id);
 		PrintWriter out = connexion.getOut();
 		if (auth.estBloque(username)) {
 			out.println("ERREUR;Trop de tentatives, réessayez dans " + Configs.DUREE_BLOCAGE / 1000 + " secondes maximum");
@@ -94,7 +94,7 @@ public class Serveur implements WindowListener {
 	}
 	
 	private void fichier(Integer id, String[] parties) {
-		Connexion connexion = storage.getConnexions().get(id);
+		Connexion connexion = storage.getConnexion(id);
 		PrintWriter out = connexion.getOut();
 		String user = connexion.getUser();
 		if (user == null) {

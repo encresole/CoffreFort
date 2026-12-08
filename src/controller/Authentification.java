@@ -14,18 +14,18 @@ public class Authentification {
 		this.serveurStorage = s;
 	}
 	
-	public boolean estBloque(String user) {
+	public synchronized boolean estBloque(String user) {
 		Long fin = finBlocage.get(user);
 		return fin != null && System.currentTimeMillis() < fin;
 	}
 
-	public int tentativesRestantes(String user) {
+	public synchronized int tentativesRestantes(String user) {
 		if (estBloque(user)) return 0;
 		if (!echecs.containsKey(user)) return Configs.TENTATIVES_MAX;
 		return Configs.TENTATIVES_MAX - echecs.get(user);
 	}
 
-	public Boolean ok(String user, String password) {
+	public synchronized Boolean ok(String user, String password) {
 		String secret = serveurStorage.getPassword(user);
 		boolean reussi = !secret.isEmpty() && secret.equals(password);
 		System.out.println("[Auth] Bon mot de passe : " + reussi);
@@ -44,7 +44,7 @@ public class Authentification {
 		return reussi;
 	}
 	
-	public String addUser(String user, String password) {
+	public synchronized String addUser(String user, String password) {
 		if (user.isBlank()) return "Nom d'utilisateur vide";
 		if (!motDePasseFort(password)) {
 			return "Mot de passe trop faible : 8 caractères minimum avec majuscule, minuscule, chiffre et caractère spécial";

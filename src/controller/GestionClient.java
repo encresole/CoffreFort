@@ -34,7 +34,10 @@ public class GestionClient extends Thread {
 		} catch (IOException e) {
 			System.err.println("[Serveur] Connexion perdue : " + e.getMessage() + "\nId client : " + id.toString());
 		} finally {
-			if (id != null) serveur.ui.retireClient(id);
+			if (id != null) {
+				serveur.storage.removeConnexion(id);
+				serveur.ui.retireClient(id);
+			}
 		}
 	}
 }
