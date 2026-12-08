@@ -1,11 +1,17 @@
 package main;
 import java.awt.event.WindowEvent;
 import java.awt.event.WindowListener;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.util.Base64;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
 
 import controller.Authentification;
 import controller.Erreur;
@@ -26,17 +32,30 @@ public class Serveur implements WindowListener {
 		storage = new ServeurStorage();
 		auth = new Authentification(storage);
 		try {
-			server = new ServerSocket(Configs.PORT);
-			System.out.println("[Serveur] Ecoute sur le port " + Configs.PORT);
+			server = creeServerSocketTLS();
+			System.out.println("[Serveur] Ecoute en TLS sur le port " + Configs.PORT);
 			ui = new ServeurUI(this);
 			while (true) {
 				Socket client = server.accept();
 				System.out.println("[Serveur] Nouveau client connecté !");
 				new GestionClient(client, this).start();;
 			}
-		} catch (IOException e) {
+		} catch (IOException | GeneralSecurityException e) {
 			new Erreur("[Serveur] Erreur lors de la creation du ServerSocket : " + e);
 		}
+	}
+
+	private ServerSocket creeServerSocketTLS() throws IOException, GeneralSecurityException {
+		KeyStore keyStore = KeyStore.getInstance("PKCS12");
+		try (FileInputStream fichier = new FileInputStream(Configs.KEYSTORE_SERVEUR)) {
+			keyStore.load(fichier, Configs.MDP_KEYSTORE);
+		}
+		KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+		kmf.init(keyStore, Configs.MDP_KEYSTORE);
+
+		SSLContext contexte = SSLContext.getInstance("TLS");
+		contexte.init(kmf.getKeyManagers(), null, null);
+		return contexte.getServerSocketFactory().createServerSocket(Configs.PORT);
 	}
 
 	public void interprete(String message) {

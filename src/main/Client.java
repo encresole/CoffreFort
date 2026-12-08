@@ -3,14 +3,23 @@ import java.awt.event.WindowEvent;
 import java.awt.event.WindowListener;
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.Socket;
 import java.net.UnknownHostException;
 import java.nio.file.Files;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.util.Arrays;
 import java.util.Base64;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
 
 import javax.swing.JOptionPane;
 import javax.swing.UIManager;
@@ -31,17 +40,41 @@ public class Client implements WindowListener {
 	
 	public Client() {
 		try {
-			client = new Socket("localhost", Configs.PORT);
+			client = creeSocketTLS("localhost", Configs.PORT);
 			in = new BufferedReader(new InputStreamReader(client.getInputStream()));
 			out = new PrintWriter(client.getOutputStream(), true);
 			ui = new ViewManager(this);
 			this.boucleDeLecture();
 		} catch (UnknownHostException e) {
 			new Erreur("[Client Hôte inconnu");
+		} catch (SSLException e) {
+			new Erreur("[Client] Certificat du serveur refusé : connexion annulée");
 		} catch (IOException e) {
 			new Erreur("[Client] Erreur de connexion");
-		}		
-	}	
+		} catch (GeneralSecurityException e) {
+			new Erreur("[Client] Impossible de charger le truststore : " + e.getMessage());
+		}
+	}
+
+	private Socket creeSocketTLS(String hote, int port) throws IOException, GeneralSecurityException {
+		KeyStore trustStore = KeyStore.getInstance("PKCS12");
+		try (FileInputStream fichier = new FileInputStream(Configs.TRUSTSTORE_CLIENT)) {
+			trustStore.load(fichier, Configs.MDP_KEYSTORE);
+		}
+		TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+		tmf.init(trustStore);
+
+		SSLContext contexte = SSLContext.getInstance("TLS");
+		contexte.init(null, tmf.getTrustManagers(), null);
+		SSLSocket socket = (SSLSocket) contexte.getSocketFactory().createSocket(hote, port);
+
+		SSLParameters parametres = socket.getSSLParameters();
+		parametres.setEndpointIdentificationAlgorithm("HTTPS");
+		socket.setSSLParameters(parametres);
+
+		socket.startHandshake();
+		return socket;
+	}
 
 	
 	public void boucleDeLecture() {
