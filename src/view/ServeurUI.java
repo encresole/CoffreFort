@@ -2,6 +2,7 @@ package view;
 
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
+import java.awt.GridLayout;
 import java.util.HashMap;
 
 import javax.swing.BorderFactory;
@@ -10,6 +11,8 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.text.DefaultCaret;
 
 import main.Serveur;
 import model.Configs;
@@ -22,21 +25,38 @@ public class ServeurUI extends JFrame {
 	private JLabel titre = new JLabel();
 	private JPanel liste = new JPanel();
 	private HashMap<Integer, JPanel> panels = new HashMap<Integer, JPanel>();
+	private HashMap<Integer, JLabel> labels = new HashMap<Integer, JLabel>();
+	private JTextArea zoneJournal = new JTextArea();
 
 	public ServeurUI(Serveur s) {
 		super("Serveur");
 		serveur = s;
 		this.addWindowListener(serveur);
-		this.setSize(Configs.FrameWidth, Configs.frameHeight);
+		this.setSize(Configs.FrameWidth + 300, Configs.frameHeight + 100);
 		this.setLayout(new BorderLayout());
 
 		titre.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 		this.add(titre, BorderLayout.NORTH);
 
+		// Premier ScrollPane : la liste des utilisateurs connectés
 		liste.setLayout(new BoxLayout(liste, BoxLayout.Y_AXIS));
-		JPanel haut = new JPanel(new BorderLayout()); 
+		JPanel haut = new JPanel(new BorderLayout());
 		haut.add(liste, BorderLayout.NORTH);
-		this.add(new JScrollPane(haut), BorderLayout.CENTER);
+		JScrollPane scrollUtilisateurs = new JScrollPane(haut);
+		scrollUtilisateurs.setBorder(BorderFactory.createTitledBorder("Utilisateurs"));
+
+		// Second ScrollPane : le journal, mis à jour en direct
+		zoneJournal.setEditable(false);
+		// Le texte défile tout seul vers la dernière ligne ajoutée
+		DefaultCaret curseur = (DefaultCaret) zoneJournal.getCaret();
+		curseur.setUpdatePolicy(DefaultCaret.ALWAYS_UPDATE);
+		JScrollPane scrollJournal = new JScrollPane(zoneJournal);
+		scrollJournal.setBorder(BorderFactory.createTitledBorder("Journal"));
+
+		JPanel centre = new JPanel(new GridLayout(2, 1));
+		centre.add(scrollUtilisateurs);
+		centre.add(scrollJournal);
+		this.add(centre, BorderLayout.CENTER);
 
 		actualise();
 		this.setVisible(true);
@@ -51,14 +71,33 @@ public class ServeurUI extends JFrame {
 
 	public void retireClient(Integer id) {
 		JPanel panel = panels.remove(id);
+		labels.remove(id);
 		if (panel != null) liste.remove(panel);
 		actualise();
+	}
+
+	// Affiche le nom de l'utilisateur à côté du client (null = pas connecté à un compte)
+	public void majClient(Integer id, String user) {
+		JLabel label = labels.get(id);
+		if (label == null) return;
+		if (user == null) {
+			label.setText("Client n°" + id + " : pas connecté à un compte");
+		} else {
+			label.setText("Client n°" + id + " : " + user);
+		}
+		actualise();
+	}
+
+	public void ajouteLigneJournal(String ligne) {
+		zoneJournal.append(ligne + "\n");
 	}
 
 	private JPanel panelClient(Integer id) {
 		JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT));
 		panel.setBorder(BorderFactory.createEtchedBorder());
-		panel.add(new JLabel("Client n°" + id));
+		JLabel label = new JLabel("Client n°" + id + " : pas connecté à un compte");
+		labels.put(id, label);
+		panel.add(label);
 		return panel;
 	}
 

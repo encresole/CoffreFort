@@ -10,6 +10,7 @@ import javax.swing.JButton;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.ListSelectionModel;
@@ -24,6 +25,7 @@ public class Accueil extends JPanel {
 	private final JButton importer = new JButton("Importer un fichier");
 	private final JButton telecharger = new JButton("Télécharger");
 	private final JButton supprimer = new JButton("Supprimer");
+	private final JButton partager = new JButton("Partager");
 	private final JButton deconnexion = new JButton("Se déconnecter");
 
 	public Accueil(ViewManager viewManager) {
@@ -42,6 +44,7 @@ public class Accueil extends JPanel {
 		actions.add(importer);
 		actions.add(telecharger);
 		actions.add(supprimer);
+		actions.add(partager);
 		this.add(actions, BorderLayout.SOUTH);
 
 		majBoutons();
@@ -50,6 +53,7 @@ public class Accueil extends JPanel {
 		importer.addActionListener(e -> importerFichier());
 		telecharger.addActionListener(e -> telechargerSelection());
 		supprimer.addActionListener(e -> supprimerSelection());
+		partager.addActionListener(e -> partagerSelection());
 		deconnexion.addActionListener(e -> viewManager.client.deconnexion());
 	}
 
@@ -57,6 +61,8 @@ public class Accueil extends JPanel {
 		boolean selection = !liste.isSelectionEmpty();
 		telecharger.setEnabled(selection);
 		supprimer.setEnabled(selection);
+		// On partage un seul fichier à la fois
+		partager.setEnabled(liste.getSelectedIndices().length == 1);
 	}
 
 	public void setFichiers(List<String> noms) {
@@ -80,6 +86,13 @@ public class Accueil extends JPanel {
 				viewManager.client.demandeFichier(nom, chooser.getSelectedFile());
 			}
 		}
+	}
+
+	private void partagerSelection() {
+		String nom = liste.getSelectedValue();
+		String destinataire = JOptionPane.showInputDialog(this, "Partager \"" + nom + "\" avec quel utilisateur ?");
+		if (destinataire == null || destinataire.isBlank()) return;
+		viewManager.client.partageFichier(nom, destinataire.toLowerCase().trim());
 	}
 
 	private void supprimerSelection() {

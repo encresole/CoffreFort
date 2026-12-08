@@ -8,6 +8,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.util.ArrayList;
 import java.util.Base64;
 
 import javax.net.ssl.KeyManagerFactory;
@@ -16,31 +17,37 @@ import javax.net.ssl.SSLContext;
 import controller.Authentification;
 import controller.Erreur;
 import controller.GestionClient;
+import controller.Journal;
 import model.Configs;
 import model.Connexion;
 import model.ServeurStorage;
 import view.ServeurUI;
 
 public class Serveur implements WindowListener {
-	
+
 	ServerSocket server;
 	public ServeurStorage storage;
 	public ServeurUI ui;
 	public Authentification auth;
-	
+	public Journal journal;
+
 	public Serveur() {
 		storage = new ServeurStorage();
 		auth = new Authentification(storage);
+		journal = new Journal(Configs.FICHIER_JOURNAL);
 		try {
 			server = creeServerSocketTLS();
 			System.out.println("[Serveur] Ecoute en TLS sur le port " + Configs.PORT);
 			ui = new ServeurUI(this);
+			journal.setUI(ui);
+			journal.ecrire("Serveur démarré (TLS, port " + Configs.PORT + ")");
 			while (true) {
 				Socket client = server.accept();
 				System.out.println("[Serveur] Nouveau client connecté !");
 				new GestionClient(client, this).start();;
 			}
 		} catch (IOException | GeneralSecurityException e) {
+			journal.ecrire("Erreur du serveur : " + e.getMessage());
 			new Erreur("[Serveur] Erreur lors de la creation du ServerSocket : " + e);
 		}
 	}
@@ -63,8 +70,11 @@ public class Serveur implements WindowListener {
 		if (parties.length >= 2 && (parties[1].equals("PUT") || parties[1].equals("LIST")
 				|| parties[1].equals("GET") || parties[1].equals("DELETE"))) {
 			fichier(Integer.parseInt(parties[0]), parties);
+		} else if (parties.length >= 2 && (parties[1].equals("PUBKEY") || parties[1].equals("GETPUBKEY")
+				|| parties[1].equals("SHARE"))) {
+			partage(Integer.parseInt(parties[0]), message);
 		} else if (parties.length == 2 && parties[1].equals("LOGOUT")) {
-			storage.getConnexion(Integer.parseInt(parties[0])).setUser(null);
+			deconnexion(Integer.parseInt(parties[0]));
 		} else if (parties.length == 4) {
 			if (parties[1].equals("SIGNUP")) {
 				creation(Integer.parseInt(parties[0]), parties[2], parties[3]);
@@ -77,17 +87,24 @@ public class Serveur implements WindowListener {
 			System.out.println("[Serveur] message lu : " + message);
 		}
 	}
-	
+
 	private void creation(Integer id, String username, String password) {
 		PrintWriter out = storage.getConnexion(id).getOut();
 		String refus = auth.addUser(username, password);
-		out.println(refus == null ? "SIGNUP;true" : "ERREUR;" + refus);
+		if (refus == null) {
+			journal.ecrire("Client " + id + " : compte créé (" + username + ")");
+			out.println("SIGNUP;true");
+		} else {
+			journal.ecrire("Client " + id + " : création de compte refusée (" + username + ") : " + refus);
+			out.println("ERREUR;" + refus);
+		}
 	}
-	
+
 	private Boolean connexion(Integer id, String username, String password) {
 		Connexion connexion = storage.getConnexion(id);
 		PrintWriter out = connexion.getOut();
 		if (auth.estBloque(username)) {
+			journal.ecrire("Client " + id + " : connexion refusée, compte bloqué (" + username + ")");
 			out.println("ERREUR;Trop de tentatives, réessayez dans " + Configs.DUREE_BLOCAGE / 1000 + " secondes maximum");
 			return false;
 		}
@@ -101,22 +118,34 @@ public class Serveur implements WindowListener {
 		}
 		if (reussi) {
 			connexion.setUser(username);
+			ui.majClient(id, username);
+			journal.ecrire("Client " + id + " : connexion réussie (" + username + ")");
 			out.println("LOGIN;true");
 		} else {
 			connexion.setUser(null);
+			ui.majClient(id, null);
 			int restantes = auth.tentativesRestantes(username);
 			String suite = restantes > 0 ? "Tentatives restantes : " + restantes
 					: "Compte bloqué " + Configs.DUREE_BLOCAGE / 1000 + " secondes";
+			journal.ecrire("Client " + id + " : connexion échouée (" + username + "). " + suite);
 			out.println("ERREUR;Mauvais nom d'utilisateur ou mot de passe. " + suite);
 		}
 		return reussi;
 	}
-	
+
+	private void deconnexion(Integer id) {
+		Connexion connexion = storage.getConnexion(id);
+		journal.ecrire("Client " + id + " : déconnexion du compte (" + connexion.getUser() + ")");
+		connexion.setUser(null);
+		ui.majClient(id, null);
+	}
+
 	private void fichier(Integer id, String[] parties) {
 		Connexion connexion = storage.getConnexion(id);
 		PrintWriter out = connexion.getOut();
 		String user = connexion.getUser();
 		if (user == null) {
+			journal.ecrire("Client " + id + " : " + parties[1] + " refusé (pas connecté)");
 			out.println("ERREUR;Vous n'êtes pas connecté");
 			return;
 		}
@@ -125,6 +154,96 @@ public class Serveur implements WindowListener {
 			try {
 				octets = Base64.getDecoder().decode(parties[3]);
 			} catch (IllegalArgumentException e) {
+				journal.ecrire(user + " : PUT " + parties[2] + " refusé (contenu invalide)");
+				out.println("ERREUR;Contenu du fichier invalide");
+				return;
+			}
+			if (octets.length > Configs.TAILLE_MAX) {
+				journal.ecrire(user + " : PUT " + parties[2] + " refusé (fichier trop volumineux)");
+				out.println("ERREUR;Fichier trop volumineux");
+				return;
+			}
+			boolean ajoute = storage.addFichier(user, parties[2], parties[3], null);
+			if (!ajoute) {
+				journal.ecrire(user + " : PUT " + parties[2] + " refusé (quota dépassé)");
+				out.println("ERREUR;Quota dépassé : " + texteQuota(user) + ". Supprimez des fichiers pour libérer de la place");
+				return;
+			}
+			journal.ecrire(user + " : PUT " + parties[2] + " (" + octets.length + " octets, " + texteQuota(user) + ")");
+			envoieListe(out, user);
+		} else if (parties[1].equals("LIST")) {
+			journal.ecrire(user + " : LIST");
+			envoieListe(out, user);
+		} else if (parties[1].equals("GET") && parties.length == 3) {
+			String contenu = storage.getFichier(user, parties[2]);
+			if (contenu == null) {
+				journal.ecrire(user + " : GET " + parties[2] + " refusé (introuvable)");
+				out.println("ERREUR;Fichier introuvable");
+			} else {
+				journal.ecrire(user + " : GET " + parties[2]);
+				String clePartage = storage.getClePartage(user, parties[2]);
+				if (clePartage == null) {
+					out.println("FILE;" + parties[2] + ";" + contenu);
+				} else {
+					// Fichier partagé : on envoie aussi sa clé (chiffrée pour ce user)
+					out.println("FILE;" + parties[2] + ";" + contenu + ";" + clePartage);
+				}
+			}
+		} else if (parties[1].equals("DELETE") && parties.length == 3) {
+			storage.removeFichier(user, parties[2]);
+			journal.ecrire(user + " : DELETE " + parties[2]);
+			envoieListe(out, user);
+		}
+	}
+
+	// Commandes du partage :
+	//   PUBKEY;cle                          le client donne sa clé publique RSA
+	//   GETPUBKEY;destinataire              le client demande la clé publique d'un autre utilisateur
+	//   SHARE;destinataire;nom;cle;contenu  le client envoie le fichier à partager, le serveur le relaie
+	private void partage(Integer id, String message) {
+		String[] parties = message.split(";", 6);
+		Connexion connexion = storage.getConnexion(id);
+		PrintWriter out = connexion.getOut();
+		String user = connexion.getUser();
+		if (user == null) {
+			journal.ecrire("Client " + id + " : " + parties[1] + " refusé (pas connecté)");
+			out.println("ERREUR;Vous n'êtes pas connecté");
+			return;
+		}
+
+		if (parties[1].equals("PUBKEY") && parties.length == 3) {
+			storage.setClePublique(user, parties[2]);
+			journal.ecrire(user + " : clé publique enregistrée");
+
+		} else if (parties[1].equals("GETPUBKEY") && parties.length == 3) {
+			String destinataire = parties[2];
+			String clePublique = storage.getClePublique(destinataire);
+			if (!storage.containsUser(destinataire)) {
+				out.println("ERREUR;L'utilisateur " + destinataire + " n'existe pas");
+			} else if (destinataire.equals(user)) {
+				out.println("ERREUR;Vous ne pouvez pas partager un fichier avec vous-même");
+			} else if (clePublique == null) {
+				out.println("ERREUR;" + destinataire + " doit se connecter au moins une fois avant de recevoir un partage");
+			} else {
+				out.println("PUBKEY;" + destinataire + ";" + clePublique);
+			}
+
+		} else if (parties[1].equals("SHARE") && parties.length == 6) {
+			String destinataire = parties[2];
+			String nom = parties[3];
+			String cleChiffree = parties[4];
+			String contenu = parties[5];
+
+			if (!storage.containsUser(destinataire) || destinataire.equals(user)) {
+				out.println("ERREUR;Destinataire invalide");
+				return;
+			}
+			byte[] octets;
+			try {
+				octets = Base64.getDecoder().decode(contenu);
+				Base64.getDecoder().decode(cleChiffree);
+			} catch (IllegalArgumentException e) {
+				journal.ecrire(user + " : partage de " + nom + " vers " + destinataire + " refusé (contenu invalide)");
 				out.println("ERREUR;Contenu du fichier invalide");
 				return;
 			}
@@ -132,23 +251,36 @@ public class Serveur implements WindowListener {
 				out.println("ERREUR;Fichier trop volumineux");
 				return;
 			}
-			storage.addFichier(user, parties[2], parties[3]);
-			envoieListe(out, user);
-		} else if (parties[1].equals("LIST")) {
-			envoieListe(out, user);
-		} else if (parties[1].equals("GET") && parties.length == 3) {
-			String contenu = storage.getFichier(user, parties[2]);
-			if (contenu == null) {
-				out.println("ERREUR;Fichier introuvable");
-			} else {
-				out.println("FILE;" + parties[2] + ";" + contenu);
+
+			// Le nom est construit par le serveur : le destinataire sait toujours qui a partagé
+			String nomPartage = Configs.nomFichierPartage(nom, user);
+			boolean ajoute = storage.addFichier(destinataire, nomPartage, contenu, cleChiffree);
+			if (!ajoute) {
+				journal.ecrire(user + " : partage de " + nom + " vers " + destinataire + " refusé (quota du destinataire dépassé)");
+				out.println("ERREUR;Partage refusé : " + destinataire + " n'a plus assez d'espace de stockage");
+				return;
 			}
-		} else if (parties[1].equals("DELETE") && parties.length == 3) {
-			storage.removeFichier(user, parties[2]);
-			envoieListe(out, user);
+			journal.ecrire(user + " : partage de " + nom + " vers " + destinataire + " (" + octets.length + " octets)");
+			out.println("SHARE;true");
+
+			// Le serveur relaie le partage : on prévient le destinataire s'il est connecté
+			ArrayList<Connexion> connexionsDestinataire = storage.getConnexionsDe(destinataire);
+			for (Connexion autre : connexionsDestinataire) {
+				autre.getOut().println("SHARED;" + user + ";" + nomPartage);
+				envoieListe(autre.getOut(), destinataire);
+			}
+		} else {
+			System.out.println("[Serveur] message lu : " + parties[1]);
 		}
 	}
-	
+
+	// Ex : "12,3 Mo utilisés sur 20 Mo"
+	private String texteQuota(String user) {
+		double utilise = storage.tailleUtilisee(user) / (1024.0 * 1024.0);
+		long quota = Configs.QUOTA / (1024 * 1024);
+		return String.format("%.1f Mo utilisés sur %d Mo", utilise, quota);
+	}
+
 	private void envoieListe(PrintWriter out, String user) {
 		String message = "LIST";
 		for (String nom : storage.getNomsFichiers(user)) {
@@ -163,6 +295,7 @@ public class Serveur implements WindowListener {
 
 	@Override
 	public void windowClosing(WindowEvent e) {
+		journal.ecrire("Serveur arrêté");
 		try {
 			server.close();
 		} catch (IOException e1) {
@@ -190,7 +323,7 @@ public class Serveur implements WindowListener {
 	@Override
 	public void windowDeactivated(WindowEvent e) {
 	}
-	
+
 	public static void main(String[] args) {
 		new Serveur();
 	}

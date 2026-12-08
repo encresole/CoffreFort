@@ -9,6 +9,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PublicKey;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 
 import javax.crypto.AEADBadTagException;
@@ -35,6 +41,13 @@ public class Test {
 	static final String MDP_BOB = "Bob2024!x";
 
 	public static void main(String[] args) throws Exception {
+		// Nombre de lignes du journal avant les tests, pour ne regarder que les nouvelles
+		int lignesJournalAvant = 0;
+		Path journal = Paths.get(Configs.FICHIER_JOURNAL);
+		if (Files.exists(journal)) {
+			lignesJournalAvant = Files.readAllLines(journal, StandardCharsets.UTF_8).size();
+		}
+
 		LanceurServeur lanceur = new LanceurServeur();
 		lanceur.start();
 		attendreServeur();
@@ -48,6 +61,11 @@ public class Test {
 		testIsolation();
 		testLimites();
 		testTransport();
+
+		// Version 2
+		testQuota();
+		testPartage();
+		testJournal(lignesJournalAvant);
 
 		System.out.println();
 		System.out.println("===== RÉSULTAT : " + reussis + " réussis, " + echoues + " échoués =====");
@@ -373,5 +391,149 @@ public class Test {
 		boolean ignore = reponse == null || !reponse.startsWith("LOGIN");
 		verifie("connexion sans TLS : le mot de passe en clair n'est pas accepté", ignore);
 		enClair.close();
+	}
+
+	// ------------------------------------------------------------------
+	// Tests de la version 2
+	// ------------------------------------------------------------------
+
+	// Contenu Base64 d'un fichier de "taille" octets
+	static String fichierDeTaille(int taille) {
+		return Base64.getEncoder().encodeToString(new byte[taille]);
+	}
+
+	static void testQuota() throws Exception {
+		titre("Quota (" + Configs.QUOTA / (1024 * 1024) + " Mo par utilisateur)");
+		int huitMo = 8 * 1024 * 1024;
+		ClientDeTest dave = new ClientDeTest();
+		dave.demande("SIGNUP;dave;Dave2024!x");
+		dave.demande("LOGIN;dave;Dave2024!x");
+
+		verifie("1er fichier de 8 Mo accepté (8 Mo utilisés)", dave.demande("PUT;a.bin;" + fichierDeTaille(huitMo)).startsWith("LIST"));
+		verifie("2e fichier de 8 Mo accepté (16 Mo utilisés)", dave.demande("PUT;b.bin;" + fichierDeTaille(huitMo)).startsWith("LIST"));
+		String reponse = dave.demande("PUT;c.bin;" + fichierDeTaille(huitMo));
+		verifie("3e fichier de 8 Mo refusé (24 Mo > quota)", reponse.startsWith("ERREUR;Quota dépassé"));
+		verifie("le fichier refusé n'a pas été ajouté", !dave.demande("LIST").contains("c.bin"));
+
+		verifie("remplacer a.bin par 1 Mo est accepté (9 Mo utilisés)", dave.demande("PUT;a.bin;" + fichierDeTaille(1024 * 1024)).startsWith("LIST"));
+		verifie("le 3e fichier passe maintenant (17 Mo utilisés)", dave.demande("PUT;c.bin;" + fichierDeTaille(huitMo)).startsWith("LIST"));
+		dave.demande("DELETE;b.bin");
+		verifie("après suppression, la place est libérée", dave.demande("PUT;d.bin;" + fichierDeTaille(huitMo)).startsWith("LIST"));
+
+		// Un partage vers dave (qui a 17 Mo) d'un fichier de 4 Mo dépasse son quota
+		ClientDeTest alice = new ClientDeTest();
+		alice.demande("LOGIN;alice;" + MDP_ALICE);
+		String cle = Base64.getEncoder().encodeToString(new byte[256]);
+		reponse = alice.demande("SHARE;dave;gros.bin;" + cle + ";" + fichierDeTaille(4 * 1024 * 1024));
+		verifie("partage refusé si le quota du destinataire est dépassé", reponse.startsWith("ERREUR;Partage refusé"));
+		verifie("le partage refusé n'apparaît pas chez le destinataire", !dave.demande("LIST").contains("gros.bin"));
+
+		alice.fermer();
+		dave.fermer();
+	}
+
+	static void testPartage() throws Exception {
+		titre("Partage via le serveur");
+		ClientDeTest alice = new ClientDeTest();
+		ClientDeTest bob = new ClientDeTest();
+		ClientDeTest carol = new ClientDeTest();
+		carol.demande("SIGNUP;carol;Carol2024!");
+		alice.demande("LOGIN;alice;" + MDP_ALICE);
+		bob.demande("LOGIN;bob;" + MDP_BOB);
+		carol.demande("LOGIN;carol;Carol2024!");
+
+		// Chaque client a sa paire RSA et donne sa clé publique au serveur (comme le vrai client)
+		KeyPairGenerator generateurRSA = KeyPairGenerator.getInstance("RSA");
+		generateurRSA.initialize(2048);
+		KeyPair paireAlice = generateurRSA.generateKeyPair();
+		KeyPair paireBob = generateurRSA.generateKeyPair();
+		alice.envoie("PUBKEY;" + Base64.getEncoder().encodeToString(paireAlice.getPublic().getEncoded()));
+		bob.envoie("PUBKEY;" + Base64.getEncoder().encodeToString(paireBob.getPublic().getEncoded()));
+		// Le serveur traite les messages dans l'ordre : quand la réponse au LIST arrive, les clés sont enregistrées
+		alice.demande("LIST");
+		bob.demande("LIST");
+
+		verifie("partage vers un utilisateur inconnu refusé", alice.demande("GETPUBKEY;inconnu").startsWith("ERREUR"));
+		verifie("partage avec soi-même refusé", alice.demande("GETPUBKEY;alice").startsWith("ERREUR"));
+		verifie("partage vers un utilisateur sans clé publique refusé", alice.demande("GETPUBKEY;carol").startsWith("ERREUR"));
+
+		// Alice dépose un fichier chiffré avec sa propre clé AES
+		SecretKey cleAlice = nouvelleCle();
+		String texte = "Compte rendu partagé par Alice";
+		byte[] chiffreAlice = Client.chiffre(texte.getBytes(StandardCharsets.UTF_8), "cr.txt", cleAlice);
+		alice.demande("PUT;cr.txt;" + Base64.getEncoder().encodeToString(chiffreAlice));
+
+		// Étape 1 : Alice demande au serveur la clé publique de Bob
+		String reponse = alice.demande("GETPUBKEY;bob");
+		verifie("le serveur donne la clé publique de Bob", reponse.startsWith("PUBKEY;bob;"));
+		byte[] octetsCleBob = Base64.getDecoder().decode(reponse.split(";")[2]);
+		PublicKey clePubliqueBob = KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(octetsCleBob));
+
+		// Étape 2 : Alice récupère son fichier et le déchiffre
+		String[] fichierAlice = alice.demande("GET;cr.txt").split(";");
+		byte[] clair = Client.dechiffre(Base64.getDecoder().decode(fichierAlice[2]), "cr.txt", cleAlice);
+
+		// Étape 3 : nouvelle clé AES pour le partage, chiffrée avec la clé publique de Bob
+		SecretKey clePartage = nouvelleCle();
+		String nomPartage = Configs.nomFichierPartage("cr.txt", "alice");
+		byte[] chiffrePartage = Client.chiffre(clair, nomPartage, clePartage);
+		String cleChiffree = Client.chiffreCle(clePartage, clePubliqueBob);
+		reponse = alice.demande("SHARE;bob;cr.txt;" + cleChiffree + ";" + Base64.getEncoder().encodeToString(chiffrePartage));
+		verifie("le serveur accepte le partage", reponse.equals("SHARE;true"));
+
+		// Le serveur relaie le partage à Bob, qui est connecté
+		verifie("Bob est prévenu par le serveur", bob.lit().equals("SHARED;alice;" + nomPartage));
+		verifie("la liste de Bob est mise à jour", bob.lit().contains(nomPartage));
+
+		// Bob télécharge le fichier partagé : il reçoit le contenu et la clé chiffrée pour lui
+		String[] fichierBob = bob.demande("GET;" + nomPartage).split(";");
+		verifie("Bob reçoit le fichier avec sa clé chiffrée", fichierBob.length == 4);
+		byte[] recuParBob = Base64.getDecoder().decode(fichierBob[2]);
+		verifie("le serveur ne possède que les octets chiffrés du partage", !contient(recuParBob, texte));
+		SecretKey cleRetrouvee = Client.dechiffreCle(fichierBob[3], paireBob.getPrivate());
+		byte[] lu = Client.dechiffre(recuParBob, nomPartage, cleRetrouvee);
+		verifie("Bob déchiffre le fichier avec sa clé privée", new String(lu, StandardCharsets.UTF_8).equals(texte));
+
+		boolean refuse = false;
+		try {
+			Client.dechiffreCle(fichierBob[3], paireAlice.getPrivate());
+		} catch (GeneralSecurityException e) {
+			refuse = true;
+		}
+		verifie("une autre clé privée ne peut pas ouvrir la clé du partage", refuse);
+		verifie("Carol ne voit pas le fichier partagé à Bob", carol.demande("GET;" + nomPartage).startsWith("ERREUR"));
+		verifie("le fichier d'Alice est toujours chez Alice", alice.demande("LIST").contains("cr.txt"));
+
+		alice.fermer();
+		bob.fermer();
+		carol.fermer();
+	}
+
+	static void testJournal(int lignesAvant) throws Exception {
+		titre("Journal");
+		Path chemin = Paths.get(Configs.FICHIER_JOURNAL);
+		verifie("le fichier " + Configs.FICHIER_JOURNAL + " existe", Files.exists(chemin));
+
+		java.util.List<String> toutes = Files.readAllLines(chemin, StandardCharsets.UTF_8);
+		verifie("les anciennes lignes sont conservées (ajout en fin de fichier)", toutes.size() > lignesAvant);
+		String nouvelles = "";
+		for (int i = lignesAvant; i < toutes.size(); i++) {
+			nouvelles = nouvelles + toutes.get(i) + "\n";
+		}
+
+		verifie("chaque ligne est horodatée",
+				toutes.get(toutes.size() - 1).matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} \\| .*"));
+		verifie("démarrage du serveur journalisé", nouvelles.contains("Serveur démarré"));
+		verifie("connexions journalisées", nouvelles.contains("connexion réussie (alice)"));
+		verifie("échecs de connexion journalisés", nouvelles.contains("connexion échouée (alice)"));
+		verifie("actions journalisées (PUT, GET, DELETE)",
+				nouvelles.contains(": PUT ") && nouvelles.contains(": GET ") && nouvelles.contains(": DELETE "));
+		verifie("dépassements de quota journalisés", nouvelles.contains("quota dépassé"));
+		verifie("partages journalisés", nouvelles.contains("alice : partage de cr.txt vers bob"));
+		verifie("erreurs journalisées (trame trop volumineuse)", nouvelles.contains("trame trop volumineuse"));
+		verifie("aucun mot de passe dans le journal",
+				!nouvelles.contains(MDP_ALICE) && !nouvelles.contains(MDP_BOB) && !nouvelles.contains("Carol2024!"));
+		verifie("aucun contenu de fichier dans le journal",
+				!nouvelles.contains("Compte rendu partagé") && !nouvelles.contains("Contenu secret"));
 	}
 }

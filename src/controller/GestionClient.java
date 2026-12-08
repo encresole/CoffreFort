@@ -28,15 +28,23 @@ public class GestionClient extends Thread {
 			id = serveur.storage.addConnexion(new Connexion(client, in, out));
 			out.println("ID;" + id);
 			serveur.ui.ajouteClient(id);
+			serveur.journal.ecrire("Client " + id + " : nouvelle connexion depuis " + client.getInetAddress().getHostAddress());
 			String message = lireLigne(in, out);
 			while (message != null) {
 				if (message.startsWith(id + ";")) serveur.interprete(message);
 				message = lireLigne(in, out);
 			}
 		} catch (IOException e) {
-			System.err.println("[Serveur] Connexion perdue : " + e.getMessage() + "\nId client : " + id.toString());
+			System.err.println("[Serveur] Connexion perdue : " + e.getMessage() + "\nId client : " + id);
+			serveur.journal.ecrire("Client " + id + " : erreur de connexion (" + e.getMessage() + ")");
 		} finally {
 			if (id != null) {
+				String user = serveur.storage.getConnexion(id).getUser();
+				if (user == null) {
+					serveur.journal.ecrire("Client " + id + " : déconnexion");
+				} else {
+					serveur.journal.ecrire("Client " + id + " : déconnexion (" + user + ")");
+				}
 				serveur.storage.removeConnexion(id);
 				serveur.ui.retireClient(id);
 			}
@@ -65,7 +73,7 @@ public class GestionClient extends Thread {
 		}
 
 		if (tropLongue) {
-			System.out.println("[Serveur] Trame trop volumineuse rejetée (client " + id + ")");
+			serveur.journal.ecrire("Client " + id + " : trame trop volumineuse rejetée");
 			out.println("ERREUR;Message trop volumineux, il a été rejeté");
 			return "";
 		}

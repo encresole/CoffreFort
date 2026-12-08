@@ -15,8 +15,15 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
 
@@ -45,6 +52,8 @@ public class Client implements WindowListener {
 	private static final int TAILLE_CLE_BITS = 256;
 	private static final int TAILLE_IV = 12;
 	private static final int TAILLE_TAG = 16;
+	private static final String ALGO_RSA = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";
+	private static final int TAILLE_RSA_BITS = 2048;
 
 	Socket client;
 	BufferedReader in;
@@ -56,7 +65,13 @@ public class Client implements WindowListener {
 
 	private String utilisateur;
 	private SecretKey cle;
+	private PrivateKey clePrivee;
 	private static final SecureRandom aleatoire = new SecureRandom();
+
+	// Partage en cours (un seul à la fois) : null quand il n'y a pas de partage
+	private String partageNom;
+	private String partageDestinataire;
+	private PublicKey partageClePublique;
 
 	public Client() {
 		try {
@@ -112,9 +127,21 @@ public class Client implements WindowListener {
 		String[] parties = message.split(";");
 		if (parties[0].equals("LIST")) {
 			ui.setFichiers(Arrays.asList(parties).subList(1, parties.length));
-		} else if (parties[0].equals("FILE") && parties.length == 3) {
-			enregistreFichier(parties[1], parties[2]);
+		} else if (parties[0].equals("FILE") && (parties.length == 3 || parties.length == 4)) {
+			// 4 parties = fichier partagé, la dernière est sa clé chiffrée avec notre clé RSA
+			String cleChiffree = null;
+			if (parties.length == 4) cleChiffree = parties[3];
+			if (partageClePublique != null && parties[1].equals(partageNom)) {
+				terminePartage(parties[1], parties[2], cleChiffree);
+			} else {
+				enregistreFichier(parties[1], parties[2], cleChiffree);
+			}
+		} else if (parties[0].equals("PUBKEY") && parties.length == 3) {
+			recoitClePublique(parties[1], parties[2]);
+		} else if (parties[0].equals("SHARED") && parties.length == 3) {
+			JOptionPane.showMessageDialog(ui, parties[1] + " vous a partagé un fichier : " + parties[2]);
 		} else if (parties[0].equals("ERREUR") && parties.length == 2) {
+			annulePartage();
 			new Erreur(parties[1]);
 		} else if (parties.length == 2) {
 			if (parties[0].equals("ID") && id == null) {
@@ -125,6 +152,8 @@ public class Client implements WindowListener {
 			} else if (parties[0].equals("SIGNUP")) {
 				JOptionPane.showMessageDialog(ui, "Compte créé, vous pouvez vous connecter");
 				ui.showConnexion();
+			} else if (parties[0].equals("SHARE")) {
+				JOptionPane.showMessageDialog(ui, "Fichier partagé");
 			} else {
 				System.out.println("[Client] Message lu : " + message);
 			}
@@ -149,16 +178,133 @@ public class Client implements WindowListener {
 	
 	public void traiteConnexion(String message) {
 		if (message.equals("true")) {
+			KeyPair paireRSA;
 			try {
 				cle = chargeCle(utilisateur);
+				paireRSA = chargePaireRSA(utilisateur);
 			} catch (IOException | GeneralSecurityException e) {
 				new Erreur("[Client] Impossible de charger la clé de chiffrement");
 				deconnexion();
 				return;
 			}
+			clePrivee = paireRSA.getPrivate();
 			ui.showAccueil();
+			// On donne notre clé publique au serveur pour que les autres puissent nous partager des fichiers
+			String clePublique = Base64.getEncoder().encodeToString(paireRSA.getPublic().getEncoded());
+			out.println(id.toString()+";PUBKEY;"+clePublique);
 			out.println(id.toString()+";LIST");
 		}
+	}
+
+	// Paire de clés RSA du client, gardée dans le dossier des clés comme la clé AES.
+	// La clé privée ne quitte jamais le poste du client.
+	static KeyPair chargePaireRSA(String user) throws IOException, GeneralSecurityException {
+		String base = Base64.getUrlEncoder().withoutPadding().encodeToString(user.getBytes(StandardCharsets.UTF_8));
+		Path cheminPrivee = Paths.get(Configs.DOSSIER_CLES, base + ".rsa");
+		Path cheminPublique = Paths.get(Configs.DOSSIER_CLES, base + ".pub");
+		KeyFactory fabrique = KeyFactory.getInstance("RSA");
+
+		if (Files.exists(cheminPrivee) && Files.exists(cheminPublique)) {
+			PrivateKey privee = fabrique.generatePrivate(new PKCS8EncodedKeySpec(Files.readAllBytes(cheminPrivee)));
+			PublicKey publique = fabrique.generatePublic(new X509EncodedKeySpec(Files.readAllBytes(cheminPublique)));
+			return new KeyPair(publique, privee);
+		}
+
+		KeyPairGenerator generateur = KeyPairGenerator.getInstance("RSA");
+		generateur.initialize(TAILLE_RSA_BITS, aleatoire);
+		KeyPair paire = generateur.generateKeyPair();
+		Files.createDirectories(cheminPrivee.getParent());
+		Files.write(cheminPrivee, paire.getPrivate().getEncoded());
+		Files.write(cheminPublique, paire.getPublic().getEncoded());
+		return paire;
+	}
+
+	// Chiffre une clé AES avec la clé publique RSA du destinataire (résultat en Base64)
+	static String chiffreCle(SecretKey cleFichier, PublicKey clePublique) throws GeneralSecurityException {
+		Cipher cipher = Cipher.getInstance(ALGO_RSA);
+		cipher.init(Cipher.ENCRYPT_MODE, clePublique);
+		byte[] cleChiffree = cipher.doFinal(cleFichier.getEncoded());
+		return Base64.getEncoder().encodeToString(cleChiffree);
+	}
+
+	// Retrouve la clé AES d'un fichier partagé avec notre clé privée RSA
+	static SecretKey dechiffreCle(String cleChiffree, PrivateKey clePrivee) throws GeneralSecurityException {
+		Cipher cipher = Cipher.getInstance(ALGO_RSA);
+		cipher.init(Cipher.DECRYPT_MODE, clePrivee);
+		byte[] octets = cipher.doFinal(Base64.getDecoder().decode(cleChiffree));
+		return new SecretKeySpec(octets, "AES");
+	}
+
+	// Déchiffre un fichier reçu du serveur.
+	// cleChiffree vaut null pour nos propres fichiers (on utilise notre clé AES),
+	// sinon c'est un fichier partagé et on retrouve sa clé avec notre clé privée RSA.
+	private byte[] dechiffreFichierRecu(String nom, String contenu, String cleChiffree) throws GeneralSecurityException {
+		SecretKey cleFichier = cle;
+		if (cleChiffree != null) {
+			cleFichier = dechiffreCle(cleChiffree, clePrivee);
+		}
+		return dechiffre(Base64.getDecoder().decode(contenu), nom, cleFichier);
+	}
+
+	// Étape 1 du partage : on demande au serveur la clé publique du destinataire
+	public void partageFichier(String nom, String destinataire) {
+		if (partageNom != null) {
+			new Erreur("Un partage est déjà en cours, attendez qu'il se termine");
+			return;
+		}
+		if (destinataire.contains(";")) {
+			new Erreur("Nom d'utilisateur invalide");
+			return;
+		}
+		partageNom = nom;
+		partageDestinataire = destinataire;
+		out.println(id.toString()+";GETPUBKEY;"+destinataire);
+	}
+
+	// Étape 2 : on a la clé publique, on demande le fichier au serveur
+	private void recoitClePublique(String destinataire, String clePubliqueBase64) {
+		if (partageNom == null || !destinataire.equals(partageDestinataire)) return;
+		try {
+			KeyFactory fabrique = KeyFactory.getInstance("RSA");
+			byte[] octets = Base64.getDecoder().decode(clePubliqueBase64);
+			partageClePublique = fabrique.generatePublic(new X509EncodedKeySpec(octets));
+		} catch (GeneralSecurityException | IllegalArgumentException e) {
+			annulePartage();
+			new Erreur("Clé publique du destinataire invalide");
+			return;
+		}
+		out.println(id.toString()+";GET;"+partageNom);
+	}
+
+	// Étape 3 : on déchiffre le fichier, on le rechiffre avec une nouvelle clé AES,
+	// on chiffre cette clé avec la clé publique du destinataire et on envoie le tout au serveur
+	private void terminePartage(String nom, String contenu, String cleChiffree) {
+		String destinataire = partageDestinataire;
+		PublicKey clePublique = partageClePublique;
+		annulePartage();
+		try {
+			byte[] clair = dechiffreFichierRecu(nom, contenu, cleChiffree);
+
+			KeyGenerator generateur = KeyGenerator.getInstance("AES");
+			generateur.init(TAILLE_CLE_BITS, aleatoire);
+			SecretKey cleFichier = generateur.generateKey();
+
+			// Le nom chez le destinataire sert aussi au chiffrement (comme pour un fichier normal)
+			String nomPartage = Configs.nomFichierPartage(nom, utilisateur);
+			byte[] chiffre = chiffre(clair, nomPartage, cleFichier);
+			String contenuPartage = Base64.getEncoder().encodeToString(chiffre);
+			String clePourDestinataire = chiffreCle(cleFichier, clePublique);
+
+			out.println(id.toString()+";SHARE;"+destinataire+";"+nom+";"+clePourDestinataire+";"+contenuPartage);
+		} catch (GeneralSecurityException | IllegalArgumentException e) {
+			new Erreur("Impossible de partager le fichier (déchiffrement ou chiffrement impossible)");
+		}
+	}
+
+	private void annulePartage() {
+		partageNom = null;
+		partageDestinataire = null;
+		partageClePublique = null;
 	}
 
 	static SecretKey chargeCle(String user) throws IOException, GeneralSecurityException {
@@ -203,7 +349,9 @@ public class Client implements WindowListener {
 		out.println(id.toString()+";LOGOUT");
 		dossier = null;
 		cle = null;
+		clePrivee = null;
 		utilisateur = null;
+		annulePartage();
 		ui.deconnecte();
 	}
 
@@ -237,14 +385,14 @@ public class Client implements WindowListener {
 		out.println(id.toString()+";DELETE;"+nom);
 	}
 	
-	private void enregistreFichier(String nom, String contenu) {
-		if (cle == null) {
+	private void enregistreFichier(String nom, String contenu, String cleChiffree) {
+		if (cle == null || clePrivee == null) {
 			new Erreur("[Client] Aucune clé de chiffrement : reconnectez-vous");
 			return;
 		}
 		byte[] clair;
 		try {
-			clair = dechiffre(Base64.getDecoder().decode(contenu), nom, cle);
+			clair = dechiffreFichierRecu(nom, contenu, cleChiffree);
 		} catch (AEADBadTagException | IllegalArgumentException e) {
 			new Erreur("Fichier corrompu ou clé incorrecte : déchiffrement refusé");
 			return;
