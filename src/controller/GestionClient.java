@@ -7,6 +7,7 @@ import java.io.PrintWriter;
 import java.net.Socket;
 
 import main.Serveur;
+import model.Configs;
 import model.Connexion;
 
 public class GestionClient extends Thread {
@@ -27,9 +28,10 @@ public class GestionClient extends Thread {
 			id = serveur.storage.addConnexion(new Connexion(client, in, out));
 			out.println("ID;" + id);
 			serveur.ui.ajouteClient(id);
-			String message;
-			while ((message = in.readLine()) != null) {
+			String message = lireLigne(in, out);
+			while (message != null) {
 				if (message.startsWith(id + ";")) serveur.interprete(message);
+				message = lireLigne(in, out);
 			}
 		} catch (IOException e) {
 			System.err.println("[Serveur] Connexion perdue : " + e.getMessage() + "\nId client : " + id.toString());
@@ -39,5 +41,34 @@ public class GestionClient extends Thread {
 				serveur.ui.retireClient(id);
 			}
 		}
+	}
+
+	// Lit une ligne caractère par caractère en limitant sa taille.
+	// Si la ligne est trop longue, on ignore la suite, on prévient le client
+	// et on renvoie une ligne vide (qui ne sera pas interprétée).
+	// Renvoie null quand le client s'est déconnecté.
+	private String lireLigne(BufferedReader in, PrintWriter out) throws IOException {
+		StringBuilder ligne = new StringBuilder();
+		boolean tropLongue = false;
+
+		int caractere = in.read();
+		if (caractere == -1) {
+			return null;
+		}
+		while (caractere != -1 && caractere != '\n') {
+			if (ligne.length() >= Configs.TAILLE_MAX_TRAME) {
+				tropLongue = true;
+			} else if (caractere != '\r') {
+				ligne.append((char) caractere);
+			}
+			caractere = in.read();
+		}
+
+		if (tropLongue) {
+			System.out.println("[Serveur] Trame trop volumineuse rejetée (client " + id + ")");
+			out.println("ERREUR;Message trop volumineux, il a été rejeté");
+			return "";
+		}
+		return ligne.toString();
 	}
 }

@@ -121,7 +121,14 @@ public class Serveur implements WindowListener {
 			return;
 		}
 		if (parties[1].equals("PUT") && parties.length == 4) {
-			if (Base64.getDecoder().decode(parties[3]).length > Configs.TAILLE_MAX) {
+			byte[] octets;
+			try {
+				octets = Base64.getDecoder().decode(parties[3]);
+			} catch (IllegalArgumentException e) {
+				out.println("ERREUR;Contenu du fichier invalide");
+				return;
+			}
+			if (octets.length > Configs.TAILLE_MAX) {
 				out.println("ERREUR;Fichier trop volumineux");
 				return;
 			}
