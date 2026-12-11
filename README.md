@@ -2,7 +2,7 @@
 
 Un coffre-fort numérique en Java : tu envoies tes fichiers sur un serveur, mais ils sont **chiffrés avant de partir**. Le serveur ne voit jamais le contenu et n'a aucune clé pour les lire.
 
-Projet de **Réseaux 3** (L3 Informatique, Université Champollion). Le sujet et le compte rendu sont dans le dossier `docs/`.
+Projet de **Réseaux 3** (L3 Informatique, Université Champollion). Le sujet et le compte rendu PDF sont dans le dossier `docs/`. Un résumé du projet (demandes du sujet, choix techniques, tests, utilisation de l'IA) est dans `compte_rendu.txt`, à la racine.
 
 ## Ce que ça fait
 
@@ -114,6 +114,7 @@ src/
 ├── view/        Pages Swing (bienvenue, connexion, création de compte, espace, accueil, fichiers, photos, profil, partage, interface serveur)
 │   └── composants/  Éléments réutilisables : verre, boutons, champs, anneau, animations, notifications...
 certs/           Certificat et keystores TLS
+compte_rendu.txt Résumé du projet et utilisation de l'IA
 docs/            Sujet, compte rendu, barème, notes sur les threads
 bin/             Classes compilées (non versionnées, à générer avec javac)
 ```
