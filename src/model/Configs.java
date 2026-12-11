@@ -39,6 +39,49 @@ public class Configs {
 	public static final int frameHeight = 500;
 
 	/**
+	 * Début du nom des photos masquées. Une photo « vacances.jpg » masquée s'appelle
+	 * ".masque/vacances.jpg" sur le serveur : elle n'apparaît plus dans la liste normale,
+	 * seulement dans l'album « Photos masquées », protégé par un code.
+	 */
+	public static final String PREFIXE_MASQUE = ".masque/";
+	/** Nombre maximum d'utilisateurs proposés par la recherche. */
+	public static final int SUGGESTIONS_MAX = 6;
+
+	/**
+	 * @param nom le nom d'un fichier sur le serveur
+	 * @return true si c'est une photo masquée
+	 */
+	public static boolean estMasque(String nom) {
+		return nom.startsWith(PREFIXE_MASQUE);
+	}
+
+	/**
+	 * @param nom le nom d'un fichier sur le serveur
+	 * @return le nom à afficher (sans le préfixe des photos masquées)
+	 */
+	public static String nomVisible(String nom) {
+		return estMasque(nom) ? nom.substring(PREFIXE_MASQUE.length()) : nom;
+	}
+
+	/**
+	 * @param nom le nom d'un fichier
+	 * @return true si c'est un fichier reçu par un partage (il finit par " (de quelqu'un)")
+	 */
+	public static boolean estPartage(String nom) {
+		return nom.matches(".* \\(de [^)]+\\)$");
+	}
+
+	/**
+	 * @param nom le nom d'un fichier
+	 * @return true si c'est une image que Java sait afficher (png, jpg, gif, bmp)
+	 */
+	public static boolean estImage(String nom) {
+		String n = nom.toLowerCase();
+		if (estPartage(n)) n = n.substring(0, n.lastIndexOf(" (de "));
+		return n.endsWith(".png") || n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".gif") || n.endsWith(".bmp");
+	}
+
+	/**
 	 * Nom donné à un fichier partagé chez le destinataire, par exemple "rapport.pdf (de alice)".
 	 * Le client et le serveur doivent utiliser le même nom, car il sert aussi au chiffrement.
 	 * @param nom le nom du fichier chez l'expéditeur

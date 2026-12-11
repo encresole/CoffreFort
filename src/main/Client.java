@@ -24,8 +24,13 @@ import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
@@ -39,7 +44,7 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
 
-import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
 
@@ -84,15 +89,27 @@ public class Client implements WindowListener {
 	private String partageDestinataire;
 	private PublicKey partageClePublique;
 
+	// Ces tables sont lues par le thread de lecture et remplies par l'interface : on prend
+	// donc des versions « concurrentes », sûres quand plusieurs threads les utilisent.
+	// Fichiers à masquer ou à rendre visibles : ancien nom -> nouveau nom
+	private final Map<String, String> deplacements = new ConcurrentHashMap<String, String>();
+	// Après l'envoi du nouveau fichier, l'ancien sera supprimé : nouveau nom -> ancien nom
+	private final Map<String, String> suppressionsApresEnvoi = new ConcurrentHashMap<String, String>();
+	// Fichiers demandés pour un aperçu (affichés dans l'interface, pas enregistrés sur le disque)
+	private final Set<String> apercus = ConcurrentHashMap.newKeySet();
+	// Fichiers en cours d'envoi, pour prévenir l'utilisateur quand ils sont arrivés
+	private final Set<String> envois = ConcurrentHashMap.newKeySet();
+
 	/**
 	 * Ouvre la connexion TLS, affiche la fenêtre puis lit les messages du serveur.
+	 * La fenêtre est créée dans le thread de Swing ; ce thread-ci lit ensuite les messages.
 	 */
 	public Client() {
 		try {
 			client = creeSocketTLS("localhost", Configs.PORT);
 			in = new BufferedReader(new InputStreamReader(client.getInputStream()));
 			out = new PrintWriter(client.getOutputStream(), true);
-			ui = new ViewManager(this);
+			SwingUtilities.invokeAndWait(() -> ui = new ViewManager(this));
 			this.boucleDeLecture();
 		} catch (UnknownHostException e) {
 			new Erreur("[Client Hôte inconnu");
@@ -102,6 +119,8 @@ public class Client implements WindowListener {
 			new Erreur("[Client] Erreur de connexion");
 		} catch (GeneralSecurityException e) {
 			new Erreur("[Client] Impossible de charger le truststore : " + e.getMessage());
+		} catch (InterruptedException | java.lang.reflect.InvocationTargetException e) {
+			new Erreur("[Client] Impossible d'ouvrir la fenêtre : " + e.getMessage());
 		}
 	}
 
@@ -157,24 +176,44 @@ public class Client implements WindowListener {
 	private void interprete(String message) {
 		String[] parties = message.split(";");
 		if (parties[0].equals("LIST")) {
-			ui.setFichiers(Arrays.asList(parties).subList(1, parties.length));
+			List<String> noms = Arrays.asList(parties).subList(1, parties.length);
+			finitDeplacements(noms);
+			for (String nom : noms) {
+				if (envois.remove(nom)) ui.notifie("Fichier importé", Configs.nomVisible(nom) + " est chiffré et rangé dans votre coffre");
+			}
+			ui.setFichiers(noms);
+			demandeEspace();
+		} else if (parties[0].equals("QUOTA") && parties.length == 3) {
+			ui.setEspace(Long.parseLong(parties[1]), Long.parseLong(parties[2]));
+		} else if (parties[0].equals("USERS")) {
+			// split avec -1 : on garde la recherche même si elle est vide
+			String[] champs = message.split(";", -1);
+			List<String> noms = new ArrayList<String>();
+			for (int i = 2; i < champs.length; i++) noms.add(champs[i]);
+			ui.setSuggestions(champs.length > 1 ? champs[1] : "", noms);
 		} else if (parties[0].equals("FILE") && (parties.length == 3 || parties.length == 4)) {
 			// 4 parties = fichier partagé, la dernière est sa clé chiffrée avec notre clé RSA
 			String cleChiffree = null;
 			if (parties.length == 4) cleChiffree = parties[3];
 			if (partageClePublique != null && parties[1].equals(partageNom)) {
 				terminePartage(parties[1], parties[2], cleChiffree);
+			} else if (deplacements.containsKey(parties[1])) {
+				termineDeplacement(parties[1], parties[2], cleChiffree);
+			} else if (apercus.remove(parties[1])) {
+				termineApercu(parties[1], parties[2], cleChiffree);
 			} else {
 				enregistreFichier(parties[1], parties[2], cleChiffree);
 			}
 		} else if (parties[0].equals("PUBKEY") && parties.length == 3) {
 			recoitClePublique(parties[1], parties[2]);
 		} else if (parties[0].equals("SHARED") && parties.length == 3) {
-			JOptionPane.showMessageDialog(ui, parties[1] + " vous a partagé un fichier : " + parties[2]);
+			ui.partageRecu(parties[1], parties[2]);
 		} else if (parties[0].equals("QUESTION") && parties.length == 3) {
 			ui.showReinitialisation(parties[1], parties[2]);
 		} else if (parties[0].equals("ERREUR") && parties.length == 2) {
 			annulePartage();
+			suppressionsApresEnvoi.clear();
+			envois.clear();
 			new Erreur(parties[1]);
 		} else if (parties.length == 2) {
 			if (parties[0].equals("ID") && id == null) {
@@ -183,18 +222,127 @@ public class Client implements WindowListener {
 			} else if (parties[0].equals("LOGIN")) {
 				traiteConnexion(parties[1]);
 			} else if (parties[0].equals("SIGNUP")) {
-				JOptionPane.showMessageDialog(ui, "Compte créé, vous pouvez vous connecter");
-				ui.showConnexion();
+				ui.compteCree();
 			} else if (parties[0].equals("SHARE")) {
-				JOptionPane.showMessageDialog(ui, "Fichier partagé");
+				ui.partageTermine();
 			} else if (parties[0].equals("RESET")) {
-				JOptionPane.showMessageDialog(ui, "Mot de passe modifié, vous pouvez vous connecter");
-				ui.showConnexion();
+				ui.motDePasseReinitialise();
 			} else {
 				System.out.println("[Client] Message lu : " + message);
 			}
 		} else {
 			System.out.println("[Client] Message lu : " + message);
+		}
+	}
+
+	/**
+	 * Demande au serveur l'espace utilisé (pour le graphique circulaire).
+	 */
+	public void demandeEspace() {
+		out.println(id.toString()+";QUOTA");
+	}
+
+	/**
+	 * Demande au serveur les utilisateurs dont le nom contient un texte (recherche « au fil de la frappe »).
+	 * @param recherche le début du nom tapé
+	 */
+	public void chercheUtilisateurs(String recherche) {
+		if (recherche.contains(";")) return;
+		out.println(id.toString()+";USERS;"+recherche);
+	}
+
+	/**
+	 * @return le nom de l'utilisateur connecté, ou null
+	 */
+	public String getUtilisateur() {
+		return utilisateur;
+	}
+
+	/**
+	 * Demande un fichier pour l'afficher (aperçu d'une image) au lieu de l'enregistrer.
+	 * @param nom le nom du fichier
+	 */
+	public void demandeApercu(String nom) {
+		apercus.add(nom);
+		out.println(id.toString()+";GET;"+nom);
+	}
+
+	/**
+	 * Masque une photo : elle est renommée avec le préfixe {@link Configs#PREFIXE_MASQUE}.
+	 * Comme le nom fait partie du chiffrement, le client télécharge la photo, la rechiffre
+	 * sous son nouveau nom, l'envoie, puis supprime l'ancienne.
+	 * @param nom le nom actuel du fichier
+	 */
+	public void masqueFichier(String nom) {
+		if (Configs.estMasque(nom)) return;
+		deplace(nom, Configs.PREFIXE_MASQUE + nom);
+	}
+
+	/**
+	 * Rend une photo masquée de nouveau visible dans la liste normale.
+	 * @param nom le nom actuel (avec le préfixe)
+	 */
+	public void afficheFichier(String nom) {
+		if (!Configs.estMasque(nom)) return;
+		deplace(nom, Configs.nomVisible(nom));
+	}
+
+	/**
+	 * Lance le renommage d'un fichier : on le demande au serveur, la suite se fait
+	 * dans {@link #termineDeplacement(String, String, String)} quand il arrive.
+	 * @param ancien le nom actuel
+	 * @param nouveau le nouveau nom
+	 */
+	private void deplace(String ancien, String nouveau) {
+		deplacements.put(ancien, nouveau);
+		out.println(id.toString()+";GET;"+ancien);
+	}
+
+	/**
+	 * Renommage, étape 2 : déchiffre le fichier reçu, le rechiffre avec notre clé sous son
+	 * nouveau nom et l'envoie. L'ancien sera supprimé quand le serveur aura accepté le nouveau.
+	 * @param nom le nom actuel
+	 * @param contenu le contenu chiffré, en Base64
+	 * @param cleChiffree la clé du fichier s'il nous a été partagé, sinon null
+	 */
+	private void termineDeplacement(String nom, String contenu, String cleChiffree) {
+		String nouveau = deplacements.remove(nom);
+		try {
+			byte[] clair = dechiffreFichierRecu(nom, contenu, cleChiffree);
+			String chiffre = Base64.getEncoder().encodeToString(chiffre(clair, nouveau, cle));
+			suppressionsApresEnvoi.put(nouveau, nom);
+			out.println(id.toString()+";PUT;"+nouveau+";"+chiffre);
+		} catch (GeneralSecurityException | IllegalArgumentException e) {
+			new Erreur("Impossible de déplacer " + Configs.nomVisible(nom) + " : déchiffrement refusé");
+		}
+	}
+
+	/**
+	 * Renommage, étape 3 : quand la liste reçue contient le nouveau fichier, on supprime l'ancien.
+	 * @param noms la liste des fichiers envoyée par le serveur
+	 */
+	private void finitDeplacements(List<String> noms) {
+		for (String nouveau : new ArrayList<String>(suppressionsApresEnvoi.keySet())) {
+			if (noms.contains(nouveau)) {
+				String ancien = suppressionsApresEnvoi.remove(nouveau);
+				out.println(id.toString()+";DELETE;"+ancien);
+				ui.notifie(Configs.estMasque(nouveau) ? "Photo masquée" : "Photo de nouveau visible",
+						Configs.nomVisible(nouveau));
+			}
+		}
+	}
+
+	/**
+	 * Déchiffre un fichier demandé pour un aperçu et le donne à l'interface.
+	 * @param nom le nom du fichier
+	 * @param contenu le contenu chiffré, en Base64
+	 * @param cleChiffree la clé du fichier s'il est partagé, sinon null
+	 */
+	private void termineApercu(String nom, String contenu, String cleChiffree) {
+		try {
+			ui.afficheApercu(nom, dechiffreFichierRecu(nom, contenu, cleChiffree));
+		} catch (GeneralSecurityException | IllegalArgumentException e) {
+			new Erreur("Aperçu impossible : fichier corrompu ou clé incorrecte");
 		}
 	}
 
@@ -503,6 +651,10 @@ public class Client implements WindowListener {
 		clePrivee = null;
 		utilisateur = null;
 		annulePartage();
+		deplacements.clear();
+		suppressionsApresEnvoi.clear();
+		apercus.clear();
+		envois.clear();
 		ui.deconnecte();
 	}
 
@@ -511,6 +663,16 @@ public class Client implements WindowListener {
 	 * @param fichier le fichier choisi sur le disque
 	 */
 	public void envoieFichier(File fichier) {
+		envoieFichier(fichier, false);
+	}
+
+	/**
+	 * Chiffre un fichier et l'envoie au serveur (commande PUT). Le chiffrement et l'envoi
+	 * se font dans un thread à part, pour que l'interface reste fluide pendant ce temps.
+	 * @param fichier le fichier choisi sur le disque
+	 * @param masque true pour le ranger directement dans les photos masquées
+	 */
+	public void envoieFichier(File fichier, boolean masque) {
 		if (fichier.length() == 0 || fichier.length() > Configs.TAILLE_MAX - TAILLE_IV - TAILLE_TAG
 				|| fichier.getName().contains(";")) {
 			new Erreur("Fichier refusé (vide, plus de 10 Mo ou nom avec \";\")");
@@ -520,17 +682,24 @@ public class Client implements WindowListener {
 			new Erreur("[Client] Aucune clé de chiffrement : reconnectez-vous");
 			return;
 		}
-		try {
-			byte[] chiffre = chiffre(Files.readAllBytes(fichier.toPath()), fichier.getName(), cle);
-			String contenu = Base64.getEncoder().encodeToString(chiffre);
-			out.println(id.toString()+";PUT;"+fichier.getName()+";"+contenu);
-		} catch (IOException e) {
-			new Erreur("[Client] Impossible de lire le fichier");
-		} catch (GeneralSecurityException e) {
-			new Erreur("[Client] Impossible de chiffrer le fichier");
-		}
+		final SecretKey cleUtilisee = cle;
+		final String nom = (masque ? Configs.PREFIXE_MASQUE : "") + fichier.getName();
+		envois.add(nom);
+		new Thread(() -> {
+			try {
+				byte[] chiffre = chiffre(Files.readAllBytes(fichier.toPath()), nom, cleUtilisee);
+				String contenu = Base64.getEncoder().encodeToString(chiffre);
+				out.println(id.toString()+";PUT;"+nom+";"+contenu);
+			} catch (IOException e) {
+				envois.remove(nom);
+				new Erreur("[Client] Impossible de lire le fichier");
+			} catch (GeneralSecurityException e) {
+				envois.remove(nom);
+				new Erreur("[Client] Impossible de chiffrer le fichier");
+			}
+		}, "envoi-" + fichier.getName()).start();
 	}
-	
+
 	/**
 	 * Demande un fichier au serveur (commande GET).
 	 * @param nom le nom du fichier
@@ -572,11 +741,11 @@ public class Client implements WindowListener {
 			return;
 		}
 		File destination = new File(dossier, new File(nom).getName());
-		if (destination.exists() && JOptionPane.showConfirmDialog(ui, "Écraser " + destination + " ?",
-				"Confirmation", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+		if (destination.exists() && !ui.confirme("Remplacer le fichier ?",
+				destination.getName() + " existe déjà dans ce dossier. Voulez-vous le remplacer ?", "Remplacer")) return;
 		try {
 			Files.write(destination.toPath(), clair);
-			JOptionPane.showMessageDialog(ui, "Fichier enregistré : " + destination);
+			ui.notifie("Fichier déchiffré", "Enregistré dans " + destination.getParent());
 		} catch (IOException e) {
 			new Erreur("[Client] Impossible d'enregistrer le fichier");
 		}
@@ -589,15 +758,16 @@ public class Client implements WindowListener {
 
 	@Override
 	public void windowClosing(WindowEvent e) {
-		// On ferme d'abord la connexion, puis on quitte le programme
+		// On ferme le socket, pas le lecteur : le thread principal est bloqué dans in.readLine(),
+		// et in.close() attendrait la fin de cette lecture (même verrou) : la fenêtre resterait figée.
+		// Fermer le socket débloque la lecture tout de suite.
 		try {
-			in.close();
-			out.close();
 			client.close();
 		} catch (IOException e1) {
 			System.err.println("Erreur lors de la fermeture du client");
+		} finally {
+			System.exit(0);
 		}
-		System.exit(0);
 	}
 
 
@@ -630,10 +800,14 @@ public class Client implements WindowListener {
 	 * @param args non utilisés
 	 */
 	public static void main(String[] args) {
+		// Texte lissé partout (l'interface dessine elle-même ses composants)
+		System.setProperty("awt.useSystemAAFontSettings", "on");
+		System.setProperty("swing.aatext", "true");
 		try {
-			UIManager.setLookAndFeel("javax.swing.plaf.nimbus.NimbusLookAndFeel");
+			// Apparence de base de Java : nos composants dessinent tout eux-mêmes par-dessus
+			UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
 		} catch (ReflectiveOperationException | UnsupportedLookAndFeelException e) {
-			System.err.println("[Client] Apparence Nimbus indisponible : " + e.getMessage());
+			System.err.println("[Client] Apparence indisponible : " + e.getMessage());
 		}
 		new Client();
 	}

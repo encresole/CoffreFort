@@ -69,6 +69,7 @@ public class Test {
 		testPartage();
 		testHachage();
 		testReinitialisation();
+		testEspaceEtUtilisateurs();
 		testJournal(lignesJournalAvant);
 
 		System.out.println();
@@ -447,6 +448,45 @@ public class Test {
 
 		alice.fermer();
 		dave.fermer();
+	}
+
+	/**
+	 * Commandes utilisées par l'interface : QUOTA (anneau de l'espace utilisé)
+	 * et USERS (suggestions d'utilisateurs pendant la frappe).
+	 * @throws Exception si la communication avec le serveur échoue
+	 */
+	static void testEspaceEtUtilisateurs() throws Exception {
+		titre("Espace utilisé et recherche d'utilisateurs");
+		ClientDeTest anonyme = new ClientDeTest();
+		verifie("QUOTA sans session refusé", anonyme.demande("QUOTA").startsWith("ERREUR"));
+		verifie("USERS sans session refusé", anonyme.demande("USERS;al").startsWith("ERREUR"));
+		anonyme.fermer();
+
+		ClientDeTest alice = new ClientDeTest();
+		alice.demande("LOGIN;alice;" + MDP_ALICE);
+		String[] quota = alice.demande("QUOTA").split(";");
+		verifie("QUOTA renvoie l'espace utilisé et le maximum",
+				quota.length == 3 && quota[0].equals("QUOTA") && Long.parseLong(quota[2]) == Configs.QUOTA);
+		long avant = Long.parseLong(quota[1]);
+		alice.demande("PUT;quota.bin;" + fichierDeTaille(100000));
+		long apres = Long.parseLong(alice.demande("QUOTA").split(";")[1]);
+		verifie("QUOTA augmente après un envoi", apres > avant);
+		alice.demande("DELETE;quota.bin");
+
+		String reponse = alice.demande("USERS;B");
+		verifie("USERS propose bob pour « B » (majuscules ignorées)", reponse.startsWith("USERS;b;") && reponse.contains(";bob"));
+		verifie("USERS ne propose pas l'utilisateur lui-même", !alice.demande("USERS;ali").contains(";alice"));
+		verifie("USERS ne propose rien pour un nom inconnu", alice.demande("USERS;zzzz").equals("USERS;zzzz"));
+		verifie("USERS ne propose rien pour une recherche vide", alice.demande("USERS;").equals("USERS;"));
+		// « olivia » commence par « o », alors que bob et carol ne font que le contenir : elle passe en premier
+		ClientDeTest olivia = new ClientDeTest();
+		olivia.demande(inscription("olivia", "Olivia2024!"));
+		olivia.fermer();
+		String[] noms = alice.demande("USERS;o").split(";");
+		verifie("USERS propose d'abord les noms qui commencent par la recherche", noms.length > 3 && noms[2].equals("olivia"));
+		verifie("USERS propose aussi les noms qui contiennent la recherche", alice.demande("USERS;o").contains(";bob"));
+		verifie("USERS limite le nombre de suggestions", noms.length - 2 <= Configs.SUGGESTIONS_MAX);
+		alice.fermer();
 	}
 
 	static void testPartage() throws Exception {

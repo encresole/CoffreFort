@@ -144,6 +144,29 @@ public class ServeurStorage {
 	}
 
 	/**
+	 * Cherche les comptes dont le nom contient un texte, pour proposer des destinataires
+	 * de partage. Les noms qui commencent par le texte passent en premier.
+	 * @param recherche le texte tapé (vide = les premiers comptes par ordre alphabétique)
+	 * @param exclu un nom à ne pas proposer (l'utilisateur qui cherche)
+	 * @param max le nombre maximum de résultats
+	 * @return les noms trouvés, triés
+	 */
+	public synchronized ArrayList<String> chercheUtilisateurs(String recherche, String exclu, int max) {
+		ArrayList<String> debut = new ArrayList<String>();
+		ArrayList<String> milieu = new ArrayList<String>();
+		for (String user : new java.util.TreeSet<String>(user_password.keySet())) {
+			if (user.equals(exclu)) continue;
+			if (user.startsWith(recherche)) {
+				debut.add(user);
+			} else if (user.contains(recherche)) {
+				milieu.add(user);
+			}
+		}
+		debut.addAll(milieu);
+		return new ArrayList<String>(debut.subList(0, Math.min(max, debut.size())));
+	}
+
+	/**
 	 * Ajoute ou remplace un fichier si le quota de l'utilisateur le permet.
 	 * Remplacer un fichier ne compte que la différence de taille.
 	 * @param user le propriétaire

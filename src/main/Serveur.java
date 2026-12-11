@@ -94,6 +94,8 @@ public class Serveur implements WindowListener {
 		} else if (parties.length >= 2 && (parties[1].equals("PUBKEY") || parties[1].equals("GETPUBKEY")
 				|| parties[1].equals("SHARE"))) {
 			partage(Integer.parseInt(parties[0]), message);
+		} else if (parties.length >= 2 && (parties[1].equals("QUOTA") || parties[1].equals("USERS"))) {
+			informations(Integer.parseInt(parties[0]), parties);
 		} else if (parties.length == 2 && parties[1].equals("LOGOUT")) {
 			deconnexion(Integer.parseInt(parties[0]));
 		} else if (parties.length >= 2 && (parties[1].equals("SIGNUP") || parties[1].equals("QUESTION")
@@ -376,6 +378,40 @@ public class Serveur implements WindowListener {
 			}
 		} else {
 			System.out.println("[Serveur] message lu : " + parties[1]);
+		}
+	}
+
+	/**
+	 * Commandes d'information, réservées aux clients connectés :
+	 * <ul>
+	 * <li>QUOTA : renvoie "QUOTA;octetsUtilisés;octetsMax" (pour le graphique de l'espace)</li>
+	 * <li>USERS;recherche : renvoie "USERS;recherche;nom1;nom2;..." avec les comptes dont le nom
+	 * contient la recherche (pour proposer des destinataires de partage)</li>
+	 * </ul>
+	 * @param id l'identifiant de la connexion
+	 * @param parties le message découpé
+	 */
+	private void informations(Integer id, String[] parties) {
+		Connexion connexion = storage.getConnexion(id);
+		PrintWriter out = connexion.getOut();
+		String user = connexion.getUser();
+		if (user == null) {
+			journal.ecrire("Client " + id + " : " + parties[1] + " refusé (pas connecté)");
+			out.println("ERREUR;Vous n'êtes pas connecté");
+			return;
+		}
+		if (parties[1].equals("QUOTA")) {
+			out.println("QUOTA;" + storage.tailleUtilisee(user) + ";" + Configs.QUOTA);
+		} else {
+			// Recherche vide : on ne propose personne (on ne donne pas la liste de tous les comptes)
+			String recherche = parties.length >= 3 ? parties[2].trim().toLowerCase() : "";
+			String message = "USERS;" + recherche;
+			if (!recherche.isEmpty()) {
+				for (String nom : storage.chercheUtilisateurs(recherche, user, Configs.SUGGESTIONS_MAX)) {
+					message += ";" + nom;
+				}
+			}
+			out.println(message);
 		}
 	}
 
