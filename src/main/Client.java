@@ -589,7 +589,7 @@ public class Client implements WindowListener {
 
 	@Override
 	public void windowClosing(WindowEvent e) {
-		System.exit(0);
+		// On ferme d'abord la connexion, puis on quitte le programme
 		try {
 			in.close();
 			out.close();
@@ -597,6 +597,7 @@ public class Client implements WindowListener {
 		} catch (IOException e1) {
 			System.err.println("Erreur lors de la fermeture du client");
 		}
+		System.exit(0);
 	}
 
 

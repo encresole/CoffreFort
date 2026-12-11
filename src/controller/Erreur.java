@@ -11,9 +11,8 @@ import javax.swing.JPanel;
 /**
  * Petite fenêtre qui affiche un message d'erreur à l'utilisateur, avec un bouton pour la fermer.
  */
-public class Erreur extends Error {
-	private static final long serialVersionUID = 1L;
-	
+public class Erreur {
+
 	/**
 	 * Ouvre la fenêtre d'erreur.
 	 * @param erreur le message à afficher

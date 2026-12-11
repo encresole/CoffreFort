@@ -55,7 +55,7 @@ public class Serveur implements WindowListener {
 			while (true) {
 				Socket client = server.accept();
 				System.out.println("[Serveur] Nouveau client connecté !");
-				new GestionClient(client, this).start();;
+				new GestionClient(client, this).start();
 			}
 		} catch (IOException | GeneralSecurityException e) {
 			journal.ecrire("Erreur du serveur : " + e.getMessage());

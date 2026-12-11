@@ -28,7 +28,8 @@ Un mot de passe doit faire au moins 8 caractères, avec une majuscule, une minus
 
 ## Prérequis
 
-- Un JDK récent (11 minimum, les `.class` du repo ont été compilés avec Java 25)
+- Un JDK récent (11 minimum)
+- L'option `-encoding UTF-8` est obligatoire avec Java 11 à 17 sous Windows, sinon les accents des messages sont mal lus
 - Rien d'autre, pas de dépendance externe
 
 ## Lancer le projet
@@ -38,13 +39,13 @@ Toutes les commandes se lancent **depuis la racine du projet** (les dossiers `ce
 **1. Compiler**
 
 ```bash
-javac -d bin $(find src -name '*.java')
+javac -encoding UTF-8 -d bin $(find src -name '*.java')
 ```
 
 Sous Windows (PowerShell) :
 
 ```powershell
-javac -d bin (Get-ChildItem -Recurse src -Filter *.java).FullName
+javac -encoding UTF-8 -d bin (Get-ChildItem -Recurse src -Filter *.java).FullName
 ```
 
 **2. Lancer le serveur** (une fenêtre s'ouvre)
@@ -105,7 +106,7 @@ src/
 └── view/        Fenêtres Swing (connexion, création de compte, accueil, interface serveur)
 certs/           Certificat et keystores TLS
 docs/            Sujet, compte rendu, barème, notes sur les threads
-bin/             Classes compilées
+bin/             Classes compilées (non versionnées, à générer avec javac)
 ```
 
 ## Protocole
