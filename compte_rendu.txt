@@ -1,280 +1,552 @@
 =====================================================================
+
   PROJET COFFRE-FORT NUMÉRIQUE - COMPTE RENDU
+
   L3 Informatique - UE Réseaux 3 - INU Champollion
+
 =====================================================================
 
 
+
+
+
 1. LE SUJET
----------------------------------------------------------------------
+
+--------------------------------------------------------------------
+
+
 
 Il fallait développer une application client-serveur en Java qui
-permet à plusieurs utilisateurs de créer un compte, de s'authentifier,
+
+permet à plusieurs utilisateurs de créer un compte , de s'authentifier,
+
 puis de déposer, lister, télécharger et supprimer leurs fichiers.
 
+
+
 La contrainte principale : les fichiers sont chiffrés sur le poste du
-client AVANT d'être envoyés. Le serveur ne garde que les fichiers
+
+client AVANT d'être envoyés . Le serveur ne garde que les fichiers
+
 chiffrés et les informations nécessaires (noms, tailles, comptes). Il
+
 ne possède jamais les clés de déchiffrement.
 
+
+
 Version 1 (un serveur, un client) :
+
   1) échange de tableaux d'octets entre client et serveur (sockets TCP)
+
   2) création de compte puis authentification
+
   3) le client crée et garde sa propre clé AES
+
   4) commandes PUT (envoyer), LIST (lister), GET (récupérer),
+
      DELETE (supprimer)
+
   5) interface graphique
 
+
+
 Version 2 (améliorations) :
+
   - un serveur, plusieurs clients en même temps (threads)
+
   - quota de stockage par compte et limitation des tentatives
+
     de connexion
+
   - réinitialisation du mot de passe avec vérification
+
   - journalisation des opérations, sans secret ni contenu
+
   - partage sécurisé de fichiers entre clients
 
 
+
+
+
 2. ARCHITECTURE DU PROJET
+
 ---------------------------------------------------------------------
+
+
 
 Le code est organisé en MVC :
 
-  src/main/        Serveur, Client, Test (tests d'intégration)
-  src/model/       Configs (constantes), ServeurStorage (données du
-                   serveur), Connexion, Reglages et CodeSecret
-                   (réglages côté client)
-  src/controller/  Authentification, GestionClient (un thread par
-                   client), Journal, Erreur
-  src/view/        Interface graphique Swing (client et serveur)
-  certs/           Certificat et keystores pour TLS
 
-Le serveur écoute sur le port 3000. Les données (comptes, fichiers
+
+  src/main/        Serveur, Client, Test
+
+  src/model/       Configs (constantes), ServeurStorage (données du
+
+                   serveur), Connexion, Reglages et CodeSecret
+
+                   (réglages côté client)
+
+  src/controller/  Authentification, GestionClient (un thread par
+
+                   client), Journal, Erreur
+
+  src/view/        Interface graphique Swing (client et serveur)
+
+  certs/           Certificat et clé TLS
+
+
+
+écoute sur le port 3000. les données (comptes, fichiers
+
 chiffrés, clés publiques) sont gardées en mémoire dans ServeurStorage.
 
+
+
 Protocole : du texte, une commande par ligne, les champs séparés par
+
 « ; ». Chaque message du client commence par l'identifiant de sa
+
 connexion. Les fichiers sont transmis encodés en Base64.
 
+
+
   SIGNUP, LOGIN, LOGOUT      compte et session
+
   QUESTION, RESET            mot de passe oublié
+
   PUT, GET, LIST, DELETE     gestion des fichiers
+
   PUBKEY, GETPUBKEY, SHARE   partage
+
   QUOTA, USERS               espace utilisé et suggestions
+
                              d'utilisateurs (pour l'interface)
 
-Le serveur répond par LIST, FILE, PUBKEY, SHARED, QUESTION, QUOTA,
+
+
+le serveur répond par LIST, FILE, PUBKEY, SHARED, QUESTION, QUOTA,
+
 USERS ou ERREUR;message.
 
 
+
+
+
 3. VERSION 1
+
 ---------------------------------------------------------------------
 
-3.1 Échange client-serveur
-  Les sockets TCP sont encapsulées dans TLS (SSLSocket). Le serveur
-  présente un certificat (certs/serveur.p12) que le client vérifie
-  grâce à son truststore (certs/client-truststore.p12).
 
-3.2 Création de compte et authentification
+
+3.1 Échange client-serveur
+
+  Les sockets TCP sont encapsulées dans TLS (SSLSocket). Le serveur
+
+  présente un certificat que le client vérifie
+
+  grâce à son truststore.
+
+
+
+3.2Création de compte et authentification
+
   - L'identifiant doit être unique.
+
   - Le mot de passe doit être robuste : 8 caractères minimum, avec
+
     une majuscule, une minuscule, un chiffre et un caractère spécial.
+
   - Le serveur ne stocke jamais le mot de passe en clair : il garde
+
     un hash PBKDF2 (HMAC-SHA256, 100 000 itérations) avec un sel
+
     aléatoire propre à chaque compte.
+
   - Tant que le client n'est pas connecté, les commandes sur les
+
     fichiers sont refusées (notion de session).
 
+
+
 3.3 Clé AES du client
+
   À la première connexion, le client génère une clé AES-256 et
+
   l'enregistre dans son dossier cles/. Elle ne quitte jamais son poste.
+
   Chiffrement utilisé : AES-256-GCM, avec un IV aléatoire à chaque
+
   fichier. Le nom du fichier est utilisé comme donnée authentifiée
+
   (AAD) : un fichier modifié, renommé ou chiffré avec une autre clé
+
   est refusé au déchiffrement.
 
+
+
 3.4 PUT / LIST / GET / DELETE
+
   - PUT : le client chiffre le fichier puis l'envoie. Le serveur le
+
     range dans l'espace de l'utilisateur.
+
   - LIST : le serveur renvoie les noms des fichiers de l'utilisateur.
+
   - GET : le serveur renvoie les octets chiffrés, le client les
+
     déchiffre en local.
+
   - DELETE : le serveur supprime le fichier.
+
   Chaque utilisateur n'a accès qu'à ses propres fichiers (isolation).
 
+
+
 3.5 Interface graphique
+
   Client et serveur ont chacun une interface Swing. Le client propose :
+
   page d'accueil, connexion, création de compte, espace personnel
+
   avec barre latérale (accueil, mes fichiers, partagés avec moi,
+
   photos masquées, profil), recherche de fichiers sur le disque pour
+
   l'import (sélecteur de fichiers ou glisser-déposer), recherche
+
   d'utilisateurs pendant la frappe pour le partage, recherche rapide
+
   (Ctrl+K), anneau d'espace utilisé, notifications et animations.
+
   L'interface du serveur affiche les clients connectés et le journal.
 
 
+
+
+
 4. TESTS OBLIGATOIRES (classe main.Test)
+
 ---------------------------------------------------------------------
 
+
+
 Les tests lancent un vrai serveur et des clients sans interface qui
+
 utilisent le même protocole que le vrai client.
 
-  Inscription      identifiant déjà pris refusé, mots de passe
+
+
+  Inscription      
+
+identifiant déjà pris refusé, mots de passe
+
                    faibles refusés (trop court, sans majuscule,
+
                    sans chiffre, sans caractère spécial)
-  Connexion        mauvais mot de passe et utilisateur inconnu
-                   refusés, bon mot de passe accepté
-  Session          PUT, LIST, GET et DELETE refusés sans session
-                   et après déconnexion
-  Confidentialité  le serveur ne possède que des octets chiffrés,
-                   deux chiffrements du même fichier sont différents
-  Intégrité        un octet, le tag ou l'IV modifié, un fichier
-                   renommé ou une mauvaise clé : déchiffrement refusé
-  Isolation        Bob ne peut ni lister, ni télécharger, ni
-                   supprimer le fichier d'Alice, même avec l'id de
-                   connexion d'Alice
-  Limites          trames et fichiers trop gros refusés (10 Mo
-                   maximum par fichier)
-  Transport        certificat vérifié (un faux certificat est
-                   refusé), connexion non chiffrée refusée, aucun
-                   mot de passe en clair sur le réseau
 
-Les tests couvrent aussi toute la version 2 (quota, partage,
-hachage, réinitialisation, journal, espace utilisé et suggestions
-d'utilisateurs).
 
-Résultat : 108 tests réussis, 0 échoué.
 
-Pour les lancer (avec Java 11 à 17) :
+  Connexion        
+
+mauvais mot de passe et utilisateur inconnu refusés, bon mot de passe accepté
+
+
+
+  Session          
+
+PUT, LIST, GET et DELETE refusés sans session et après déconnexion
+
+
+
+ Confidentialité 
+
+ le serveur ne possède que des octets chiffrés,deux chiffrements du même fichier sont différent
+
+
+
+  Intégrité        
+
+un octet, le tag ou l'IV modifié, un fichier  renommé ou une mauvaise clé : déchiffrement refusé
+
+  Isolation     
+
+   
+
+Bob ne peut ni lister, ni télécharger, ni  supprimer le fichier d'Alice, même avec l'id de  connexion d'Alice
+
+
+
+  Limite    
+
+trames et fichiers trop gros refusés (10 Mo max)
+
+
+
+  Transport        
+
+certificat vérifié (un faux certificat est refusé), connexion non chiffrée refusée, aucun mot de passe en clair sur le réseau
+
+
+
+Les tests couvrent aussi toute la version 2 Résultat : 108 réussis, 0 échoué. Pour les lancer  :
+
   javac -encoding UTF-8 -d bin $(find src -name "*.java")
+
   java -cp bin main.Test
 
 
+
+
+
 5. VERSION 2
+
 ---------------------------------------------------------------------
+
+
 
 5.1 Plusieurs clients en même temps
-  Le serveur accepte les connexions en boucle et lance un thread
-  GestionClient par client. Les données partagées (ServeurStorage)
-  sont protégées par des méthodes synchronized pour éviter que deux
-  threads les modifient en même temps.
+
+  Le serveur accepte les connexions en boucle et lance un thread par client.
+
+
 
 5.2 Quota et limitation des tentatives
-  - Quota de 20 Mo par compte. Un envoi (ou un partage reçu) qui
+
+  - Quota de 20 Mo par compte. Un envoi qui
+
     dépasse le quota est refusé, et la place est libérée quand un
+
     fichier est supprimé ou remplacé.
-  - Après 3 essais ratés, le compte est bloqué pendant 30 secondes.
+
+  - Après 3 essais ratés le compte est bloqué pendant 30 secondes.
+
+
 
 5.3 Réinitialisation du mot de passe
-  À l'inscription, l'utilisateur choisit une question secrète et sa
-  réponse (la réponse est hachée comme le mot de passe). Pour
-  réinitialiser, il donne son identifiant, répond à la question, puis
-  choisit un nouveau mot de passe, qui doit lui aussi être robuste.
+
+  A l'inscription, l'utilisateur choisit une question secrète et sa
+
+  réponse). Pour
+
+  réinitialiser, il donne son identifiant, répond à la question puis
+
+  choisit un nouveau mot de passe.
+
   Les essais ratés comptent dans la limitation des tentatives.
 
+
+
 5.4 Journalisation
-  Le serveur écrit dans serveur.log les opérations importantes
-  (connexions, inscriptions, envois, suppressions, partages, refus)
-  avec la date et l'heure. On n'y écrit jamais de mot de passe, de
-  réponse secrète, de clé ou de contenu de fichier.
 
-5.5 Partage sécurisé
+  Le serveur écrit dans le fichier log les opérations importantes avec la date et l'heure.
+
+
+
+5.5 partage sécurisé
+
   Chaque client possède une paire de clés RSA-2048 et envoie sa clé
+
   publique au serveur à la connexion. Pour partager un fichier :
+
     1) le client récupère la clé publique du destinataire ;
+
     2) il déchiffre le fichier, puis le rechiffre avec une nouvelle
+
        clé AES ;
+
     3) il chiffre cette clé AES avec la clé publique du destinataire
+
        (RSA-OAEP) ;
+
     4) il envoie le tout au serveur.
+
   Le destinataire est le seul à pouvoir retrouver la clé AES avec sa
+
   clé privée. Le serveur, lui, ne peut pas lire le fichier partagé.
+
   Le fichier apparaît chez le destinataire sous la forme
-  « nom (de expéditeur) » et il reçoit une notification.
+
+  « nom » et il reçoit une notification.
 
 
-6. SÉCURITÉ : RÉSUMÉ ET LIMITES
+
+
+
+
+
+
+
+ SÉCURITÉ : RÉSUMÉ ET LIMITES
+
 ---------------------------------------------------------------------
 
-Ce qui est protégé :
-  - en transit : TLS avec vérification du certificat
-  - au repos sur le serveur : AES-256-GCM, la clé reste sur le client
-  - les mots de passe : hash PBKDF2 avec sel
-  - le partage : chiffrement hybride AES + RSA-OAEP
+
+
+ce qui est protégé
+
+  1 en transit : TLS et vérification du certificat
+
+  2 au repos sur le serveur : AES, la clé reste sur le client
+
+  3les mots de passe : PBKDF2 avec sel
+
+  4 le partage : chiffrement hybride AES et RSA
+
+
 
 Limites connues :
+
   - Le serveur garde tout en mémoire : tout disparaît quand il
+
     s'arrête.
+
   - Si l'utilisateur perd son dossier cles/, ses fichiers sont
+
     définitivement illisibles.
+
   - Le mot de passe du keystore est écrit dans le code, et le
+
     certificat n'est valable que pour localhost.
+
   - Le caractère « ; » est interdit dans les champs (c'est le
+
     séparateur du protocole).
+
   - Les photos masquées sont rangées sous le préfixe « .masque/ » :
+
     elles sont chiffrées, mais le serveur voit ce préfixe. Le code
+
     protège seulement l'affichage sur le poste.
+
   - La recherche d'utilisateurs permet de deviner les noms de
+
     comptes existants. Pour limiter ça, il faut être connecté, une
+
     recherche vide ne renvoie rien et il y a 6 suggestions maximum.
 
 
+
+
+
 7. UTILISATION DE L'INTELLIGENCE ARTIFICIELLE
+
 ---------------------------------------------------------------------
+
+
 
 Nous avons utilisé une IA (Claude) pour trois parties du projet :
 
+
+
   - L'interface graphique du client : la mise en forme visuelle
+
     (panneaux de verre, fond animé, animations, barre latérale,
+
     anneau d'espace utilisé, notifications, recherche rapide), les
+
     composants Swing réutilisables du dossier view/composants, ainsi
+
     que les deux petites commandes serveur ajoutées pour elle (QUOTA
+
     et USERS) et leurs tests.
+
   - La javadoc : la rédaction et la vérification des commentaires de
+
     documentation.
+
   - Le README : sa rédaction (installation, utilisation, sécurité,
+
     protocole).
 
+
+
 Elle nous a aussi aidés pour quelques petites corrections à la fin
+
 (par exemple la fermeture de la fenêtre qui restait figée).
+
+
 
 Tout le reste a été fait à la main par nous :
 
+
+
   - la conception de l'architecture MVC et du découpage en classes
+
   - le protocole texte entre le client et le serveur
+
   - les sockets TCP et leur passage en TLS (certificats, keystore,
+
     truststore, vérification du certificat)
+
   - la création de compte et l'authentification, avec les règles de
+
     robustesse du mot de passe
+
   - le hachage des mots de passe avec PBKDF2 et un sel
+
   - la gestion des sessions
+
   - la génération et la conservation de la clé AES côté client
+
   - le chiffrement et le déchiffrement AES-256-GCM (IV, tag, nom du
+
     fichier en AAD)
+
   - les commandes PUT, LIST, GET et DELETE
+
   - l'isolation entre les utilisateurs
+
   - les limites de taille des trames et des fichiers
+
   - le serveur multi-clients avec un thread par client et la
+
     synchronisation des données partagées
+
   - le quota de stockage
+
   - la limitation des tentatives de connexion et le blocage
+
     temporaire
+
   - la réinitialisation du mot de passe par question secrète
+
   - la journalisation sans secret ni contenu
+
   - le partage sécurisé avec RSA-2048 et OAEP
+
   - la première version de l'interface graphique et l'interface
+
     du serveur
+
   - les tests obligatoires (classe Test)
 
 
+
+
+
 8. CONCLUSION
+
 ---------------------------------------------------------------------
 
+
+
 L'application répond à toutes les demandes du sujet : les
+
 commandes de la version 1, les tests obligatoires (tous réussis) et
+
 toutes les améliorations de la version 2. Le principe central est
+
 respecté : le serveur ne voit jamais un fichier en clair et ne
+
 possède aucune clé pour le déchiffrer, que ce soit pour les fichiers
+
 de l'utilisateur ou pour les fichiers partagés.
 
+
+
 Ce projet nous a permis de mettre en pratique les sockets, TLS, la
+
 cryptographie symétrique et asymétrique, le hachage de mots de passe
+
 et la programmation concurrente avec les threads.
+
