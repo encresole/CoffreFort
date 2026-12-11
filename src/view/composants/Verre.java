@@ -9,6 +9,7 @@ import java.awt.Graphics2D;
 import java.awt.LayoutManager;
 import java.awt.Rectangle;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 
 import javax.swing.BorderFactory;
 import javax.swing.JPanel;
@@ -44,6 +45,10 @@ public class Verre extends JPanel {
 	private final int rayon;
 	private final int marge;
 	private float opacite = 1f;
+	/** Les couches fixes du verre, déjà dessinées (voir {@link #dessineCalque}). */
+	private BufferedImage calque;
+	/** Ce qui a servi à dessiner {@link #calque} : taille, style et couleur d'accent. */
+	private String cleCalque;
 
 	/**
 	 * @param style le type de verre
@@ -105,31 +110,53 @@ public class Verre extends JPanel {
 
 	@Override
 	protected void paintComponent(Graphics g) {
-		Graphics2D g2 = (Graphics2D) g.create();
-		Theme.lisse(g2);
 		int w = getWidth() - 2 * marge;
 		int h = getHeight() - 2 * marge;
-		if (w <= 0 || h <= 0) {
-			g2.dispose();
-			return;
-		}
-		RoundRectangle2D forme = forme();
+		if (w <= 0 || h <= 0) return;
+		Graphics2D g2 = (Graphics2D) g.create();
 
-		// 1. Ombre douce
+		// 1. Ombre douce (image en cache, simplement recopiée)
 		boolean grande = style != Style.CARTE && style != Style.ACCENT;
 		Effets.ombre(g2, new Rectangle(marge, marge, w, h), rayon, grande ? 18 : 10, grande ? 8 : 4,
 				style == Style.ACCENT ? 70 : (grande ? 85 : 40));
 
-		// 2. Le fond flou qui est derrière (effet acrylique)
+		// 2. Le fond flou qui est derrière (effet acrylique) : c'est la seule couche qui bouge
 		boolean derriere = style == Style.PANNEAU || style == Style.LATERAL || style == Style.FLOTTANT
 				|| style == Style.SOMBRE;
-		Graphics2D verre = (Graphics2D) g2.create();
-		verre.clip(forme);
 		if (derriere && Fond.get() != null) {
+			Graphics2D verre = (Graphics2D) g2.create();
+			verre.clip(forme());
 			Fond.get().peindreDerriere(verre, this);
+			verre.dispose();
 		}
 
-		// 3. La teinte du verre
+		// 3. La teinte, le grain, le reflet et le liseré ne changent pas d'une image à l'autre :
+		// on les dessine une fois dans une image, recalculée seulement si la taille, le style
+		// ou la couleur d'accent changent.
+		String cle = getWidth() + "x" + getHeight() + style + Theme.accent().getRGB();
+		if (calque == null || !cle.equals(cleCalque)) {
+			calque = dessineCalque(w, h);
+			cleCalque = cle;
+		}
+		g2.drawImage(calque, 0, 0, null);
+		g2.dispose();
+	}
+
+	/**
+	 * Dessine les couches fixes du verre (teinte, grain, reflet, liseré) dans une image.
+	 * @param w la largeur de la forme
+	 * @param h la hauteur de la forme
+	 * @return l'image, de la taille du composant
+	 */
+	private BufferedImage dessineCalque(int w, int h) {
+		BufferedImage image = new BufferedImage(getWidth(), getHeight(), BufferedImage.TYPE_INT_ARGB_PRE);
+		Graphics2D g2 = image.createGraphics();
+		Theme.lisse(g2);
+		RoundRectangle2D forme = forme();
+		Graphics2D verre = (Graphics2D) g2.create();
+		verre.clip(forme);
+
+		// La teinte du verre
 		switch (style) {
 		case PANNEAU:
 			verre.setPaint(new GradientPaint(0, marge, new Color(250, 242, 237, 214), 0, marge + h, new Color(240, 226, 219, 200)));
@@ -155,7 +182,7 @@ public class Verre extends JPanel {
 		}
 		verre.fill(forme);
 
-		// 4. Le grain et le reflet du haut
+		// Le grain et le reflet du haut
 		verre.setPaint(Effets.grain());
 		verre.fill(forme);
 		int reflet = style == Style.SOMBRE ? 22 : (style == Style.ACCENT ? 70 : 90);
@@ -163,11 +190,12 @@ public class Verre extends JPanel {
 		verre.fill(forme);
 		verre.dispose();
 
-		// 5. Le liseré lumineux, plus fort en haut (lumière qui vient d'au-dessus)
+		// Le liseré lumineux, plus fort en haut (lumière qui vient d'au-dessus)
 		g2.setStroke(new BasicStroke(1.1f));
 		int bordHaut = style == Style.SOMBRE ? 45 : 170;
 		g2.setPaint(new GradientPaint(0, marge, new Color(255, 255, 255, bordHaut), 0, marge + h, new Color(255, 255, 255, bordHaut / 5)));
 		g2.draw(new RoundRectangle2D.Float(marge + 0.5f, marge + 0.5f, w - 1, h - 1, 2 * rayon, 2 * rayon));
 		g2.dispose();
+		return image;
 	}
 }

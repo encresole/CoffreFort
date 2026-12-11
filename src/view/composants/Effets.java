@@ -100,11 +100,36 @@ public final class Effets {
 		String cle = forme.width + "x" + forme.height + "r" + rayon + "t" + taille + "o" + opacite;
 		BufferedImage image = OMBRES.get(cle);
 		if (image == null) {
-			image = calculeOmbre(forme.width, forme.height, rayon, taille, opacite);
+			// L'ombre est calculée en petit (rapide à flouter), puis agrandie UNE seule fois :
+			// la redessiner ensuite est une simple copie, sans agrandissement à chaque image.
+			BufferedImage petite = calculeOmbre(forme.width, forme.height, rayon, taille, opacite);
+			image = agrandir(petite, forme.width + 2 * taille, forme.height + 2 * taille, null);
 			OMBRES.put(cle, image);
 		}
-		g.drawImage(image, forme.x - taille, forme.y - taille + decalageY, forme.width + 2 * taille,
-				forme.height + 2 * taille, null);
+		g.drawImage(image, forme.x - taille, forme.y - taille + decalageY, null);
+	}
+
+	/**
+	 * Agrandit (ou réduit) une image avec un lissage bilinéaire.
+	 * @param source l'image de départ
+	 * @param largeur la largeur voulue
+	 * @param hauteur la hauteur voulue
+	 * @param reutilisable une image de la bonne taille à réutiliser, ou null
+	 * @return l'image à la taille voulue
+	 */
+	public static BufferedImage agrandir(BufferedImage source, int largeur, int hauteur, BufferedImage reutilisable) {
+		largeur = Math.max(1, largeur);
+		hauteur = Math.max(1, hauteur);
+		BufferedImage image = reutilisable;
+		if (image == null || image.getWidth() != largeur || image.getHeight() != hauteur) {
+			image = new BufferedImage(largeur, hauteur, BufferedImage.TYPE_INT_ARGB_PRE);
+		}
+		Graphics2D g = image.createGraphics();
+		g.setComposite(java.awt.AlphaComposite.Src);
+		g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+		g.drawImage(source, 0, 0, largeur, hauteur, null);
+		g.dispose();
+		return image;
 	}
 
 	/**

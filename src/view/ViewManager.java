@@ -3,7 +3,6 @@ package view;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
-import java.awt.Frame;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsDevice;
@@ -64,7 +63,8 @@ public class ViewManager extends JFrame {
 	private final Espace espace;
 	private Reglages reglages;
 	private double revelation = 0;
-	private final boolean transparenceOk;
+	/** true pendant l'animation d'ouverture : la fenêtre est transparente autour du cercle. */
+	private boolean transparente;
 
 	/**
 	 * @param client le client, qui envoie les commandes au serveur
@@ -73,10 +73,13 @@ public class ViewManager extends JFrame {
 		super("Coffre-fort");
 		this.client = client;
 		this.addWindowListener(client);
-		GraphicsDevice ecran = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice();
-		transparenceOk = ecran.isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT);
 		setUndecorated(true);
-		if (transparenceOk) setBackground(new Color(0, 0, 0, 0));
+		// Transparente seulement au lancement, pour que le cercle d'ouverture grandisse
+		// par-dessus le bureau. La fenêtre devient opaque dès la fin de l'animation.
+		GraphicsDevice ecran = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice();
+		transparente = ecran.isWindowTranslucencySupported(GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT);
+		if (transparente) setBackground(new Color(0, 0, 0, 0));
+		racine.setOpaque(!transparente);
 		setSize(1180, 760);
 		setMinimumSize(new Dimension(980, 640));
 		setLocationRelativeTo(null);
@@ -114,22 +117,29 @@ public class ViewManager extends JFrame {
 		Animation.lancer(1100, t -> {
 			revelation = t;
 			racine.repaint();
-		}, null);
+		}, this::devientOpaque);
 		bienvenue.apparaitre();
 	}
 
 	/**
-	 * Le panneau de fond de la fenêtre : coins arrondis, fond animé, et l'ouverture en cercle.
+	 * Fin de l'animation d'ouverture : la fenêtre devient opaque pour de bon
+	 * (une fenêtre transparente est beaucoup plus lente à redessiner).
+	 */
+	private void devientOpaque() {
+		revelation = 1;
+		if (transparente) {
+			transparente = false;
+			setBackground(Theme.FOND_SOMBRE);
+			racine.setOpaque(true);
+		}
+		racine.repaint();
+	}
+
+	/**
+	 * Le panneau de fond de la fenêtre : fond animé et ouverture en cercle.
 	 */
 	private class Racine extends JPanel {
 		private static final long serialVersionUID = 1L;
-
-		/**
-		 * Crée le panneau (transparent, il dessine lui-même son fond).
-		 */
-		Racine() {
-			setOpaque(!transparenceOk);
-		}
 
 		@Override
 		public void paint(Graphics g) {
@@ -137,10 +147,13 @@ public class ViewManager extends JFrame {
 			Theme.lisse(g2);
 			int w = getWidth();
 			int h = getHeight();
-			boolean agrandie = getExtendedState() == Frame.MAXIMIZED_BOTH;
-			int rayon = agrandie || !transparenceOk ? 0 : 16;
-			g2.clip(new RoundRectangle2D.Double(0, 0, w, h, 2 * rayon, 2 * rayon));
 			if (revelation < 1) {
+				// Pendant l'ouverture, autour du cercle on voit le bureau (ou du noir
+				// si la transparence n'est pas possible sur cet ordinateur)
+				if (!transparente) {
+					g2.setColor(Color.BLACK);
+					g2.fillRect(0, 0, w, h);
+				}
 				double r = Math.hypot(w, h) / 2 * revelation;
 				g2.clip(new Ellipse2D.Double(w / 2.0 - r, h / 2.0 - r, 2 * r, 2 * r));
 			}
@@ -197,13 +210,6 @@ public class ViewManager extends JFrame {
 	}
 
 	/**
-	 * @return true si la fenêtre peut être transparente sur cet ordinateur
-	 */
-	boolean transparenceDisponible() {
-		return transparenceOk;
-	}
-
-	/**
 	 * Affiche la première page.
 	 */
 	public void showFenetrePrincipale() {
@@ -247,7 +253,7 @@ public class ViewManager extends JFrame {
 	}
 
 	/**
-	 * Applique la couleur, la transparence et les animations choisies par l'utilisateur.
+	 * Applique la couleur et les animations choisies par l'utilisateur.
 	 */
 	void appliqueReglages() {
 		if (reglages == null) return;
@@ -255,7 +261,6 @@ public class ViewManager extends JFrame {
 		Theme.setAccent(Theme.ACCENTS[accent]);
 		Animation.setActives(reglages.getAnimations());
 		fond.setAnime(reglages.getFondAnime());
-		fond.setOpacite(transparenceOk ? reglages.getOpacite() : 1f);
 		fond.calcule();
 		repaint();
 	}
@@ -270,7 +275,6 @@ public class ViewManager extends JFrame {
 			reglages = null;
 			Theme.setAccent(Theme.ACCENTS[0]);
 			Animation.setActives(true);
-			fond.setOpacite(0.92f);
 			fond.setAnime(true);
 			pages.afficher("bienvenue", false);
 		});

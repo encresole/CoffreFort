@@ -19,7 +19,7 @@ import javax.swing.Timer;
  * Le fond animé de la fenêtre : un brun très sombre sur lequel flottent lentement
  * de grands halos colorés et flous (comme des lumières vues à travers une vitre).
  * <p>
- * Le fond est calculé en tout petit (un dixième de la fenêtre) puis agrandi, ce qui le rend
+ * Le fond est calculé en tout petit (un dixième de la fenêtre) puis agrandi une seule fois par calcul, ce qui le rend
  * flou et rapide à dessiner. Une seconde version encore plus floue sert aux panneaux de
  * verre : chaque panneau dessine la partie du fond qui est derrière lui, ce qui imite le
  * « backdrop-filter: blur() » du CSS.
@@ -34,9 +34,10 @@ public class Fond {
 	private final Timer timer;
 	private BufferedImage net;
 	private BufferedImage flou;
+	private BufferedImage netGrand;
+	private BufferedImage flouGrand;
 	private double phase = 0;
 	private boolean anime = true;
-	private float opacite = 1f;
 
 	// Les halos : position de départ (en fraction de la fenêtre), rayon, vitesse et amplitude du mouvement
 	private final double[][] halos = {
@@ -94,22 +95,6 @@ public class Fond {
 	}
 
 	/**
-	 * @param valeur l'opacité du fond de la fenêtre, de 0.4 (très transparent) à 1 (opaque)
-	 */
-	public void setOpacite(float valeur) {
-		opacite = Math.max(0.4f, Math.min(1f, valeur));
-		calcule();
-		racine.repaint();
-	}
-
-	/**
-	 * @return l'opacité du fond de la fenêtre
-	 */
-	public float getOpacite() {
-		return opacite;
-	}
-
-	/**
 	 * @return la phase de l'animation (augmente avec le temps), utile pour d'autres petits mouvements
 	 */
 	public double getPhase() {
@@ -127,12 +112,8 @@ public class Fond {
 		}
 		Graphics2D g = net.createGraphics();
 		Theme.lisse(g);
-		g.setComposite(java.awt.AlphaComposite.Src);
-		int alphaFond = Math.round(255 * opacite);
-		g.setPaint(new GradientPaint(0, 0, Theme.alpha(new Color(0x24130E), alphaFond), 0, h,
-				Theme.alpha(Theme.FOND_SOMBRE, alphaFond)));
+		g.setPaint(new GradientPaint(0, 0, new Color(0x24130E), 0, h, Theme.FOND_SOMBRE));
 		g.fillRect(0, 0, w, h);
-		g.setComposite(java.awt.AlphaComposite.SrcOver);
 
 		Color[] couleurs = { Theme.accent(), Theme.accentClair(), Theme.melange(Theme.accent(), new Color(0xC2185B), 0.45),
 				Theme.melange(Theme.accent(), new Color(0x5A1E0E), 0.55), Theme.melange(Theme.accentClair(), Color.WHITE, 0.2) };
@@ -142,9 +123,8 @@ public class Fond {
 			double x = (halo[0] + Math.sin(phase * halo[3] * 2 + i) * halo[4]) * w;
 			double y = (halo[1] + Math.cos(phase * halo[3] * 1.6 + i * 2) * halo[4]) * h;
 			float rayon = (float) (halo[2] * Math.max(w, h));
-			int intensite = Math.round(intensites[i] * (0.5f + 0.5f * opacite));
 			g.setPaint(new RadialGradientPaint(new Point2D.Double(x, y), rayon, new float[] { 0f, 1f },
-					new Color[] { Theme.alpha(couleurs[i], intensite), Theme.alpha(couleurs[i], 0) },
+					new Color[] { Theme.alpha(couleurs[i], intensites[i]), Theme.alpha(couleurs[i], 0) },
 					MultipleGradientPaint.CycleMethod.NO_CYCLE));
 			g.fillRect(0, 0, w, h);
 		}
@@ -161,6 +141,11 @@ public class Fond {
 		gf.drawImage(net, 0, 0, fw, fh, null);
 		gf.dispose();
 		Effets.flouter(flou, 2, 2);
+
+		// On agrandit les deux images une seule fois ici, à la taille de la fenêtre :
+		// la fenêtre et chaque panneau de verre n'ont plus qu'à les recopier.
+		netGrand = Effets.agrandir(net, racine.getWidth(), racine.getHeight(), netGrand);
+		flouGrand = Effets.agrandir(flou, racine.getWidth(), racine.getHeight(), flouGrand);
 	}
 
 	/**
@@ -170,9 +155,8 @@ public class Fond {
 	 * @param h la hauteur
 	 */
 	public void peindre(Graphics2D g, int w, int h) {
-		if (net == null) calcule();
-		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-		g.drawImage(net, 0, 0, w, h, null);
+		if (netGrand == null || netGrand.getWidth() != w || netGrand.getHeight() != h) calcule();
+		g.drawImage(netGrand, 0, 0, null);
 	}
 
 	/**
@@ -182,10 +166,11 @@ public class Fond {
 	 * @param composant le composant de verre
 	 */
 	public void peindreDerriere(Graphics2D g, Component composant) {
-		if (flou == null) calcule();
 		if (!racine.isShowing() || !composant.isShowing()) return;
+		if (flouGrand == null || flouGrand.getWidth() != racine.getWidth() || flouGrand.getHeight() != racine.getHeight()) {
+			calcule();
+		}
 		Point p = SwingUtilities.convertPoint(composant, 0, 0, racine);
-		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-		g.drawImage(flou, -p.x, -p.y, racine.getWidth(), racine.getHeight(), null);
+		g.drawImage(flouGrand, -p.x, -p.y, null);
 	}
 }

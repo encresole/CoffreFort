@@ -61,7 +61,9 @@ public class TitreMixte extends JComponent {
 		for (String ligne : lignes) {
 			largeur = Math.max(largeur, largeurLigne(ligne));
 		}
-		return new Dimension(largeur + 4, (int) (lignes.length * fm.getHeight() * 1.02) + 4);
+		// Petite marge : le dessin (lissé, positions fractionnaires) est un peu plus large que la mesure
+		int marge = 4 + Math.round(taille * 0.2f);
+		return new Dimension(largeur + marge, (int) (lignes.length * fm.getHeight() * 1.02) + 4);
 	}
 
 	/**

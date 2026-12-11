@@ -35,7 +35,6 @@ import view.composants.Apparition;
 import view.composants.Avatar;
 import view.composants.Bouton;
 import view.composants.ChampMotDePasse;
-import view.composants.Curseur;
 import view.composants.Defilement;
 import view.composants.Fond;
 import view.composants.Icone;
@@ -49,8 +48,8 @@ import view.composants.Verre;
 
 /**
  * Profil et apparence : photo de profil (gardée sur ce poste), espace utilisé,
- * couleur d'accent (toute l'interface change de couleur en douceur), transparence
- * de la fenêtre, animations, et un résumé des protections.
+ * couleur d'accent (toute l'interface change de couleur en douceur), fond animé,
+ * animations, et un résumé des protections.
  */
 class PageProfil extends JPanel {
 	private static final long serialVersionUID = 1L;
@@ -62,7 +61,6 @@ class PageProfil extends JPanel {
 	private final Anneau anneau = new Anneau(120, false, "UTILISÉS");
 	private final JLabel espaceTexte = TitreMixte.label("", Theme.moyen(14f), Theme.ENCRE);
 	private final Nuancier nuancier = new Nuancier();
-	private final Curseur transparence = new Curseur(0.5);
 	private final Interrupteur fondAnime = new Interrupteur(true);
 	private final Interrupteur animations = new Interrupteur(true);
 	private final Apparition[] blocs;
@@ -117,6 +115,7 @@ class PageProfil extends JPanel {
 		textes.setOpaque(false);
 		GridBagConstraints gbc = new GridBagConstraints();
 		gbc.gridx = 0;
+		gbc.weightx = 1; // si la place manque, la colonne rétrécit au lieu de sortir du panneau
 		gbc.anchor = GridBagConstraints.WEST;
 		gbc.gridy = 0;
 		textes.add(nom, gbc);
@@ -160,17 +159,8 @@ class PageProfil extends JPanel {
 		gbc.insets = new Insets(14, 0, 0, 0);
 		carte.add(ligne("Couleur d'accent", "Toute l'interface prend cette couleur", nuancier), gbc);
 		gbc.gridy = 2;
-		JPanel blocTransparence = new JPanel(new BorderLayout());
-		blocTransparence.setOpaque(false);
-		transparence.setPreferredSize(new Dimension(220, 24));
-		blocTransparence.add(transparence);
-		boolean possible = espace.fenetre().transparenceDisponible();
-		carte.add(ligne("Transparence de la fenêtre",
-				possible ? "Laisse deviner votre bureau derrière le fond" : "Non disponible sur cet ordinateur", blocTransparence), gbc);
-		transparence.setEnabled(possible);
-		gbc.gridy = 3;
 		carte.add(ligne("Fond animé", "Les halos de lumière bougent lentement", fondAnime), gbc);
-		gbc.gridy = 4;
+		gbc.gridy = 3;
 		carte.add(ligne("Animations", "Transitions, apparitions et effets de survol", animations), gbc);
 
 		nuancier.action = i -> {
@@ -274,24 +264,8 @@ class PageProfil extends JPanel {
 			fondAnime.setActif(r.getFondAnime());
 			animations.setActif(r.getAnimations());
 		}
-		reglerCurseur(r == null ? 0.92f : r.getOpacite());
 		maj();
 		Apparition.cascade(110, blocs);
-	}
-
-	/**
-	 * Place le curseur de transparence sur la valeur enregistrée et le branche sur le fond.
-	 * (0 = fenêtre opaque, 1 = fenêtre la plus transparente possible)
-	 * @param opacite l'opacité enregistrée
-	 */
-	private void reglerCurseur(float opacite) {
-		transparence.setValeur((1 - opacite) / 0.6);
-		transparence.setAction(v -> {
-			float o = (float) (1 - v * 0.6);
-			Fond.get().setOpacite(o);
-			Reglages r = espace.fenetre().getReglages();
-			if (r != null) r.setOpacite(o);
-		});
 	}
 
 	/**

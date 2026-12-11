@@ -466,6 +466,12 @@ Elle nous a aussi aidés pour quelques petites corrections à la fin
 
 
 
+La version du projet sans IA est disponible ici :
+
+https://github.com/encresole/CoffreFort/releases/tag/v2
+
+
+
 Tout le reste a été fait à la main par nous :
 
 

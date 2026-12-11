@@ -12,7 +12,7 @@ import java.util.Properties;
 
 /**
  * Préférences d'un utilisateur, gardées sur son poste (jamais envoyées au serveur) :
- * couleur d'accent, transparence de la fenêtre, animations, photo de profil.
+ * couleur d'accent, fond animé, animations, photo de profil.
  * <p>
  * Elles sont enregistrées dans le dossier {@link Configs#DOSSIER_CLES}, dans un fichier
  * .properties (des lignes « clé=valeur »).
@@ -51,21 +51,6 @@ public class Reglages {
 	 */
 	public void setAccent(int numero) {
 		valeurs.setProperty("accent", String.valueOf(numero));
-		enregistre();
-	}
-
-	/**
-	 * @return l'opacité du fond de la fenêtre (de 0.4 à 1)
-	 */
-	public float getOpacite() {
-		return Float.parseFloat(valeurs.getProperty("opacite", "0.92"));
-	}
-
-	/**
-	 * @param opacite l'opacité du fond de la fenêtre
-	 */
-	public void setOpacite(float opacite) {
-		valeurs.setProperty("opacite", String.valueOf(opacite));
 		enregistre();
 	}
 
